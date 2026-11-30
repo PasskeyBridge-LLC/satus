@@ -26,12 +26,9 @@ A clamp on rows, a clamp on tables, and the warnings that announce them. That is
 
 It follows that everything else is the same binary. The 10,000-row [production safety guard](/blog/v0-3-8-release-notes) runs on Free. So does the relational validator, [`--dry-run`](/cli) with its exit code `2` for CI, the [foreign-key cycle handling](/blog/cyclic-fks-in-the-wild) and its exit code `10`, `--json` output, all three providers, and all three [profiles](/profiles) (`saas`, `ecommerce`, `b2b`). There is no profile behind the paywall and never has been. If a bug is fixed, it is fixed for Free on the same release.
 
-Here are both caps firing on a seven-table schema:
+Here are both caps firing on a seven-table schema. The CLI reports that the free tier is capped at 25 rows per table (50 were requested) and at 5 tables (the schema has 7), and it prints `satus activate <key>` as the command that lifts the row cap and generates every table:
 
 ```text
-! Free tier capped at 25 rows/table (you asked for 50). Run `satus activate <key>` to unlock.
-! Free tier capped at 5 tables (schema has 7). Run `satus activate <key>` to unlock all tables.
-
 satus generate
   schema:   public
   profile:  saas
