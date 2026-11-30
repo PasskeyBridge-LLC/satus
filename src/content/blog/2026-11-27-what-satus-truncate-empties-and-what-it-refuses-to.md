@@ -234,12 +234,10 @@ After rollback, the same rows are back. `truncate only notes` then leaves `vip_n
 
 ## What the run set leaves out
 
-Partition children are not separate seed targets. On `trunc_dev`, `events` is partitioned and `events_2026` is its child. The free tier also stops at five tables. The schema introspection counted 10 tables (`customers`, `orders`, an inheritance child of `customers`, `events`, and `t1` through `t6`). `events_2026` was not one of the 10. The dry run said so and named five:
+Partition children are not separate seed targets. On `trunc_dev`, `events` is partitioned and `events_2026` is its child. The free tier also stops at five tables. The schema introspection counted 10 tables (`customers`, `orders`, an inheritance child of `customers`, `events`, and `t1` through `t6`). `events_2026` was not one of the 10. The dry run said so and named five. The CLI reports that the free tier is capped at 5 tables (the schema has 10) and prints `satus activate <key>` as the command that generates every table:
 
 ```
 $ satus generate --dry-run --rows 25 --schema public
-! Free tier capped at 5 tables (schema has 10). Run `satus activate <key>` to unlock all tables.
-
 satus generate
   schema:   public
   profile:  saas
