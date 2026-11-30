@@ -1,0 +1,105 @@
+{
+  "date": "2026-11-30",
+  "production_sha": "d9a06f583fc5d5826db0fe927698f74f571ac332",
+  "deployment": "dpl_4JryVXxRrWK5wrVH7uiYCqtC2S6w",
+  "deployment_state": "READY",
+  "deployment_target": "production",
+  "result": "PASS",
+  "lighthouse": {
+    "tool": "lighthouse@13.6.0",
+    "chrome": "Google Chrome 157.0.8103.50",
+    "throttling": "simulated mobileSlow4G / desktopDense4G",
+    "thresholds": {"lcp_ms": 2500, "cls": 0.1, "tbt_ms": 200},
+    "home_mobile": [
+      {"lcp_ms": 930.91, "cls": 0, "tbt_ms": 0, "score": 100},
+      {"lcp_ms": 923.747, "cls": 0, "tbt_ms": 0, "score": 100},
+      {"lcp_ms": 916.042, "cls": 0, "tbt_ms": 0, "score": 100}
+    ],
+    "home_mobile_median_lcp_ms": 923.747,
+    "pricing_mobile": [
+      {"lcp_ms": 924.027, "cls": 0, "tbt_ms": 0, "score": 100},
+      {"lcp_ms": 918.36, "cls": 0, "tbt_ms": 2, "score": 100},
+      {"lcp_ms": 913.709, "cls": 0, "tbt_ms": 0, "score": 100}
+    ],
+    "docs_mobile": [
+      {"lcp_ms": 934.919, "cls": 0, "tbt_ms": 0, "score": 100},
+      {"lcp_ms": 911.636, "cls": 0, "tbt_ms": 0, "score": 100},
+      {"lcp_ms": 924.902, "cls": 0, "tbt_ms": 0, "score": 100},
+      {"lcp_ms": 911.082, "cls": 0, "tbt_ms": 0, "score": 100}
+    ],
+    "docs_mobile_median_lcp_ms": 918.269,
+    "blog_mobile": [
+      {"lcp_ms": 922.192, "cls": 0, "tbt_ms": 0, "score": 100},
+      {"lcp_ms": 911.345, "cls": 0, "tbt_ms": 0, "score": 100},
+      {"lcp_ms": 922.043, "cls": 0, "tbt_ms": 0, "score": 100}
+    ],
+    "home_desktop": [{"lcp_ms": 253.16, "cls": 0, "tbt_ms": 0, "score": 100}],
+    "pricing_desktop": [{"lcp_ms": 262.255, "cls": 0, "tbt_ms": 0, "score": 100}],
+    "docs_desktop": [{"lcp_ms": 268.727, "cls": 0, "tbt_ms": 0, "score": 100}],
+    "blog_desktop": [{"lcp_ms": 266.701, "cls": 0, "tbt_ms": 0, "score": 100}],
+    "blog_path": "/blog/what-satus-truncate-empties-and-what-it-refuses-to",
+    "thresholds_met": true,
+    "note": "Lighthouse 13.6.0 this week (12.8.2 last week). Home mobile median LCP 923.747. Docs four samples, median 918.269. No first-sample outlier. Desktop used desktopDense4G. Mobile used mobileSlow4G simulated throttling. Absolute numbers are not comparable week-over-week across the major version."
+  },
+  "axe": {
+    "tool": "axe-core 4.14.1 WCAG 2.2 A/AA",
+    "browser": "Chrome 157.0.8103.50 headless",
+    "serious_or_critical": {},
+    "zero_on": [
+      "/",
+      "/pricing",
+      "/checkout",
+      "/checkout/success",
+      "/checkout/cancel",
+      "/cli",
+      "/quickstart",
+      "/docs",
+      "/docs/how-it-works",
+      "/docs/troubleshooting",
+      "/docs/github-action",
+      "/profiles",
+      "/recipes",
+      "/compare",
+      "/demo",
+      "/security",
+      "/privacy",
+      "/terms",
+      "/blog",
+      "/blog/what-satus-truncate-empties-and-what-it-refuses-to",
+      "/blog/what-satus-0-3-11-does-with-an-enum-column",
+      "/blog/satus-0-3-11-exit-codes",
+      "/blog/how-satus-decides-a-database-is-too-full-to-seed",
+      "/blog/pg-dump-snapshots-as-test-fixtures"
+    ]
+  },
+  "h1": 1,
+  "console_errors": 0,
+  "same_origin_4xx": 0,
+  "now_public": ["what-satus-truncate-empties-and-what-it-refuses-to"],
+  "embargoed_404": [
+    "what-satus-0-3-13-does-when-config-names-gpt-4o-mini",
+    "what-satus-0-3-13-fills-in-for-bool-uuid-date-and-jsonb",
+    "satus-0-3-13-has-no-snapshot-command",
+    "what-we-shipped-in-2026-what-we-killed",
+    "which-parent-column-a-foreign-key-actually-references",
+    "testing-ci-fixture-isolation-with-two-postgresql-schemas",
+    "what-postgresql-computes-for-a-generated-invoice-total",
+    "renaming-an-enum-label-changes-what-old-fixtures-can-insert",
+    "checking-the-agent-command-against-the-published-satus-cli"
+  ],
+  "slug_redirects": [
+    {
+      "from": "/blog/cost-estimates-are-guardrails-not-accounting",
+      "to": "/blog/how-the-dry-run-cost-estimate-is-calculated",
+      "status": 301
+    }
+  ],
+  "rss_items": 52,
+  "sitemap_urls": 68,
+  "sitemap_blog_posts": 52,
+  "llms_txt": {
+    "status": 200,
+    "content_type": "text/plain; charset=utf-8",
+    "bytes": 18523
+  }
+}
