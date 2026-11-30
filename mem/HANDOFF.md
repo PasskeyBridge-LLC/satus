@@ -1,12 +1,12 @@
 # HANDOFF
 
-Written 2026-11-23 after the weekly E2E. Replace this file next session; do not append.
+Written 2026-11-30 after the weekly E2E. Replace this file next session; do not append.
 
 ## State
 
-`main` is `14034fe` (#106 ledger). Production `dpl_APiR3PY4dF4Uyv2mPTp33yjqXY4U`, READY, aliases `satus.sh` / `www.satus.sh`, same SHA. Product code is still `efe80cc` (#104); the squash only added `mem/`.
+`main` is `d9a06f5` (#111). Production `dpl_4JryVXxRrWK5wrVH7uiYCqtC2S6w`, READY, aliases `satus.sh` / `www.satus.sh`, same SHA. Product code on that SHA is the #111 blog wording; array-udt planning is still `efe80cc` (#104).
 
-npm `latest` and `next` are both 0.3.13 (tag `v0.3.13` → `3f647b0`, shasum `70a4126e7cd1dd3d564d2f335e383378efc4a757`, SLSA provenance). `#104` (array udt `_int4` → JSON array) is on `main` and not in that tarball. Weekly E2E 2026-11-23: NEW 0 / FIXED 0 / STILL-OPEN 0 / REGRESSED 0.
+npm `latest` and `next` are both 0.3.13 (tag `v0.3.13` → `3f647b0`, shasum `70a4126e7cd1dd3d564d2f335e383378efc4a757`, SLSA provenance). `#104` (array udt `_int4` → JSON array) is on `main` and not in that tarball. Weekly E2E 2026-11-30: NEW 0 / FIXED 0 / STILL-OPEN 0 / REGRESSED 0.
 
 ## Next
 
@@ -20,4 +20,4 @@ npm `latest` and `next` are both 0.3.13 (tag `v0.3.13` → `3f647b0`, shasum `70
 
 ## Graduated this session
 
-- weekly-e2e/2026-11-23.md and snapshots: full Heavy pass. No new ST ids.
+- weekly-e2e/2026-11-30.md and snapshots: full Heavy pass. No new ST ids.
