@@ -1,18 +1,29 @@
 import { readFileSync } from "node:fs";
+import type { PeerCertificate } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { Client } from "pg";
 import { postgresClientConfig, postgresSslOptions } from "./postgres-ssl.js";
 
+const unusedCert = {} as PeerCertificate;
+
 describe("postgresSslOptions", () => {
   it.each([
     "db.example/app?sslmode=verify-full",
-    "db.example/app?sslmode=verify-ca",
     "db.supabase.co/app?application_name=satus&SSLMode=Verify-Full",
-  ])("verifies the certificate for %s", (target) => {
-    expect(postgresSslOptions(new URL(`postgres://${target}`))).toEqual({
-      rejectUnauthorized: true,
-    });
+  ])("verify-full checks the certificate and the hostname for %s", (target) => {
+    const ssl = postgresSslOptions(new URL(`postgres://${target}`));
+    expect(ssl).toEqual({ rejectUnauthorized: true });
+    expect(ssl).not.toHaveProperty("checkServerIdentity");
+  });
+
+  it.each([
+    "db.example/app?sslmode=verify-ca",
+    "db.example/app?application_name=satus&SSLMode=Verify-CA",
+  ])("verify-ca checks the certificate chain and skips the hostname for %s", (target) => {
+    const ssl = postgresSslOptions(new URL(`postgres://${target}`));
+    expect(ssl?.rejectUnauthorized).toBe(true);
+    expect(ssl?.checkServerIdentity?.("evil.example", unusedCert)).toBeUndefined();
   });
 
   it.each([
@@ -41,12 +52,18 @@ describe("postgresSslOptions", () => {
 });
 
 describe("postgresClientConfig", () => {
-  it.each([
-    ["sslmode=verify-full", true],
-    ["application_name=satus&SSLMODE=Verify-CA", true],
-  ])("passes %s through to the pg client", (query, rejectUnauthorized) => {
-    const client = new Client(postgresClientConfig(`postgres://db.supabase.co/app?${query}`));
-    expect(client.ssl).toEqual({ rejectUnauthorized });
+  it("passes verify-full through to the pg client, including hostname checks", () => {
+    const client = new Client(postgresClientConfig("postgres://db.supabase.co/app?sslmode=verify-full"));
+    expect(client.ssl).toEqual({ rejectUnauthorized: true });
+    expect(client.ssl).not.toHaveProperty("checkServerIdentity");
+  });
+
+  it("passes verify-ca through to the pg client and skips the hostname", () => {
+    const client = new Client(
+      postgresClientConfig("postgres://db.supabase.co/app?application_name=satus&SSLMODE=Verify-CA"),
+    );
+    expect(client.ssl.rejectUnauthorized).toBe(true);
+    expect(client.ssl.checkServerIdentity?.("evil.example", unusedCert)).toBeUndefined();
   });
 
   it.each(["require", "prefer"])("preserves pg's TLS settings for %s", (mode) => {
@@ -63,6 +80,7 @@ describe("postgresClientConfig", () => {
     );
     expect(client.host).toBe("db.supabase.co");
     expect(client.ssl).toEqual({ rejectUnauthorized: true });
+    expect(client.ssl).not.toHaveProperty("checkServerIdentity");
   });
 
   it("retains the root certificate and other DSN options with verify-full", () => {

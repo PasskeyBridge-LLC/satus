@@ -1,4 +1,5 @@
 import type { ClientConfig } from "pg";
+import type { ConnectionOptions } from "node:tls";
 import { parseIntoClientConfig } from "pg-connection-string";
 
 const managedHost = /(?:^|\.)(?:supabase\.co|neon\.tech|rds\.amazonaws\.com|render\.com)$/i;
@@ -11,9 +12,15 @@ function sslMode(url: URL): string | undefined {
   return mode;
 }
 
-export function postgresSslOptions(url: URL): { rejectUnauthorized: boolean } | undefined {
+/** libpq verify-ca checks the chain and does not check the hostname. */
+function acceptAnyHostname(): undefined {
+  return undefined;
+}
+
+export function postgresSslOptions(url: URL): ConnectionOptions | undefined {
   const mode = sslMode(url);
-  if (mode === "verify-ca" || mode === "verify-full") return { rejectUnauthorized: true };
+  if (mode === "verify-full") return { rejectUnauthorized: true };
+  if (mode === "verify-ca") return { rejectUnauthorized: true, checkServerIdentity: acceptAnyHostname };
   // Managed hosts can use certificates outside Node's default trust store.
   const host = url.searchParams.getAll("host").at(-1) || url.hostname;
   if (mode === "require" || mode === "prefer" || (mode === undefined && managedHost.test(host))) {
