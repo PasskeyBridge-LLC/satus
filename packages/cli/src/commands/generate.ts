@@ -17,6 +17,7 @@ import { Command } from "commander";
 import pc from "picocolors";
 import { Client } from "pg";
 import { loadConfig, resolveDsn, resolveProfile } from "../generate/config.js";
+import { postgresClientConfig } from "../generate/postgres-ssl.js";
 import { introspect } from "../generate/introspect.js";
 import { topoSort } from "../generate/dag.js";
 import { runGenerate, planRun } from "../generate/runner.js";
@@ -230,16 +231,7 @@ export function registerGenerate(program: Command): void {
       );
       if (retiring) console.error(pc.yellow(`! ${retiring}`));
 
-      // Hosted Postgres (Supabase, Neon, RDS) terminates TLS with certs that
-      // node-postgres can't verify out of the box. If the DSN asks for SSL or
-      // points at a known managed host, enable TLS without strict CA check.
-      const wantsSsl =
-        /\bsslmode=(require|verify-ca|verify-full|prefer)\b/i.test(dsn) ||
-        /(supabase\.co|neon\.tech|rds\.amazonaws\.com|render\.com)/i.test(dsn);
-      const client = new Client({
-        connectionString: dsn,
-        ...(wantsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
-      });
+      const client = new Client(postgresClientConfig(dsn));
       try {
         await client.connect();
       } catch (err) {
