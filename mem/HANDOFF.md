@@ -4,7 +4,7 @@ Written 2026-12-07 after the weekly E2E. Replace this file next session; do not 
 
 ## State
 
-`main` is `179445e` (#114 sslmode). Production `dpl_DvnH3aikMBAi1LjTdkb42LWKXsbh`, READY, aliases `satus.sh` / `www.satus.sh`, same SHA. Array-udt planning is still `efe80cc` (#104).
+`main` is `67dd581` (#115 ledger). Production `dpl_C3hAaERkhQiZN76513GgQv3FvGuG`, READY, aliases `satus.sh` / `www.satus.sh`, same SHA. Product code is still `179445e` (#114); the squash only added `mem/`. Array-udt planning is still `efe80cc` (#104).
 
 npm `latest` and `next` are both 0.3.13 (tag `v0.3.13` → `3f647b0`, shasum `70a4126e7cd1dd3d564d2f335e383378efc4a757`, SLSA provenance). `#104` and `#114` are on `main` and not in that tarball. Weekly E2E 2026-12-07: NEW 0 / FIXED 0 / STILL-OPEN 0 / REGRESSED 0.
 
@@ -20,4 +20,4 @@ npm `latest` and `next` are both 0.3.13 (tag `v0.3.13` → `3f647b0`, shasum `70
 
 ## Graduated this session
 
-- weekly-e2e/2026-12-07.md and snapshots: full Heavy pass against `179445e`. No new ST ids.
+- weekly-e2e/2026-12-07.md and snapshots: full Heavy pass against `179445e`. Ledger squash `67dd581`, production `dpl_C3hAaERkhQiZN76513GgQv3FvGuG`. No new ST ids.
