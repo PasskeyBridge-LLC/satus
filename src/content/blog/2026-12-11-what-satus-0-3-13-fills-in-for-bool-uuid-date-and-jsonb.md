@@ -74,7 +74,7 @@ order by ordinal_position;
 
 ## The dry run
 
-Stderr was empty. The exit code is 0.
+Nothing was written to stderr, and the exit code is 0.
 
 ```
 $ satus generate --dry-run --rows 25 --profile saas
