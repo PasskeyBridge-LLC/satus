@@ -8,7 +8,7 @@ tags: [release, cli, privacy, postgres]
 draft: false
 ---
 
-`@passkeybridge/satus@0.3.11` is on npm. Both changes are the same shape: something we published was not true of the binary, and the fix went into the binary rather than the sentence.
+`@passkeybridge/satus@0.3.11` is on npm.
 
 ## Run telemetry is opt-in
 

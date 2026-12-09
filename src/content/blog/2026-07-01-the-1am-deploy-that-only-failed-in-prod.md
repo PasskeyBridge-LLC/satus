@@ -61,7 +61,7 @@ Two changes shipped the same week:
 - `CREATE STATISTICS events_tenant_status (dependencies, ndistinct) ON tenant_id, status FROM events;` followed by `ANALYZE events;`. Extended statistics let the planner see the correlation and produced a hash-join plan on the same query in ~1.4s. The [CREATE STATISTICS docs](https://www.postgresql.org/docs/current/sql-createstatistics.html) describe the two flavors that matter here.
 - A staging environment restored from a *current* prod snapshot, not a six-month-old one. This is the change that actually catches the next incident.
 
-The satus-side change was the one that took the rest of the week to design honestly. A profile that generates a heavy-tailed tenant distribution and a correlated `status` field is not hard to write; the hard part is picking distributions that generalize across schemas without becoming a lie of a different shape. The `saas-subscriptions` profile, [written up here](/blog/saas-subscriptions-profile), is the first one to encode heavy-tailed tenant sizes as guidance. It is a specification, not enforcement—the LLM plans against it and the [`--dry-run` validator](/blog/dry-run-validation) checks structural conformance, but neither one can guarantee your dev database will trip the same planner branch as prod. What they can do is stop your dev database from *confirming* a wrong assumption.
+The satus-side change was the one that took the rest of the week to design honestly. A profile that generates a heavy-tailed tenant distribution and a correlated `status` field is not hard to write; the hard part is picking distributions that generalize across schemas without becoming a lie of a different shape. The `saas-subscriptions` profile, is the first one to encode heavy-tailed tenant sizes as guidance. It is a specification, not enforcement—the LLM plans against it and the [`--dry-run` validator](/blog/dry-run-validation) checks structural conformance, but neither one can guarantee your dev database will trip the same planner branch as prod. What they can do is stop your dev database from *confirming* a wrong assumption.
 
 ## The one-line takeaway
 
@@ -72,6 +72,6 @@ Uniformly-distributed seed data is a hypothesis test the planner is guaranteed t
 - [Row estimation examples](https://www.postgresql.org/docs/current/row-estimation-examples.html), PostgreSQL docs.
 - [Planner statistics](https://www.postgresql.org/docs/current/planner-stats.html), PostgreSQL docs.
 - [CREATE STATISTICS](https://www.postgresql.org/docs/current/sql-createstatistics.html), PostgreSQL docs.
-- Prior posts: [Inside the saas-subscriptions profile](/blog/saas-subscriptions-profile), [A $0 dry-run that catches FK and constraint bugs](/blog/dry-run-validation).
+- Prior post: [A $0 dry-run that catches FK and constraint bugs](/blog/dry-run-validation).
 
 —the satus.sh team

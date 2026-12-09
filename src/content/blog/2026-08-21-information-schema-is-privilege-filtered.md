@@ -21,7 +21,7 @@ While writing what was supposed to be a post about collapsing catalog introspect
 EXIT=0
 ```
 
-The schema was wrong. The gate said it was fine. What follows is why, and it is not a Postgres bug: it is documented behaviour we read past.
+The schema was wrong. The gate said it was fine. What follows is why: documented Postgres behaviour we read past.
 
 Everything below was measured on PostgreSQL 16.13, not reasoned about from the docs.
 
@@ -222,7 +222,7 @@ The same query carries one more catalog-only trick. A partitioned parent has `re
 
 ## What we are not claiming
 
-This is not an argument that `information_schema` is bad. It is portable, it is standardized, and its privilege filtering is deliberate: the standard's position is that you should not learn about constraints on tables you have no business writing to. If you are writing portable SQL across engines, it remains the right surface.
+`information_schema` is portable, it is standardized, and its privilege filtering is deliberate: the standard's position is that you should not learn about constraints on tables you have no business writing to. If you are writing portable SQL across engines, it remains the right surface.
 
 It is an argument that a schema-introspection tool is the wrong consumer for it. satus runs against one engine, needs a complete picture, and cannot afford metadata that silently thins out based on the connecting role. The [system catalogs](https://www.postgresql.org/docs/current/catalogs.html) are versioned with the server, documented, and unfiltered.
 

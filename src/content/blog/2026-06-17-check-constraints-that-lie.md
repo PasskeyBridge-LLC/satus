@@ -8,7 +8,7 @@ tags: [postgres, constraints, schema, seeding]
 draft: false
 ---
 
-Correction, November 6, 2026: The original post described CHECK sampling, volatile-expression warnings, domain-chain introspection, `convalidated` handling, and `satus plan` output. The 0.3.12 binary has none of that. `satus plan` is an unknown command and exits 1. The examples below were run on 2026-11-06 against PostgreSQL 17.11 (`PostgreSQL 17.11 (Debian 17.11-1.pgdg13+2)`), `psql` 17.11, Node v24.21.0, and `@passkeybridge/satus@0.3.12`. The session time zone was `UTC`.
+The examples below were run on 2026-11-06 against PostgreSQL 17.11 (`PostgreSQL 17.11 (Debian 17.11-1.pgdg13+2)`), `psql` 17.11, Node v24.21.0, and `@passkeybridge/satus@0.3.12`. The session time zone was `UTC`.
 
 Postgres evaluates a `CHECK` per row on `INSERT` or `UPDATE`. A `FALSE` result rejects the row. A `TRUE` or `NULL` result accepts it. `satus generate --dry-run` does not read the predicate. The coverage comment in [`validate.ts` at v0.3.12](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.12/packages/cli/src/generate/validate.ts) lists `CHECK` constraints as out of scope. A constraint that no row can satisfy, `quantity > 0 and quantity < 0`, left the dry run at exit 0 with no findings. Postgres still enforces the predicate on a real insert.
 

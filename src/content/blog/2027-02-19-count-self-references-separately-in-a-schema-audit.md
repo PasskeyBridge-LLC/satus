@@ -97,4 +97,4 @@ SELECT count(*) AS self_edges FROM pg_constraint WHERE contype='f' AND conrelid=
 (1 row)
 ```
 
-References: [PostgreSQL 17 documentation](https://www.postgresql.org/docs/17/catalog-pg-constraint.html) and [related satus log entry](/blog/the-cycle-breaking-heuristic-we-never-shipped).
+References: [PostgreSQL 17 documentation](https://www.postgresql.org/docs/17/catalog-pg-constraint.html).

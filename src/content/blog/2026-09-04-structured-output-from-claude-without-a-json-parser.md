@@ -113,7 +113,7 @@ It compiles your schema into a sampling grammar, which means it only accepts [a 
 
 Turning `strict: true` on would not tighten anything. It would fail every request we make. The official SDKs paper over this by stripping unsupported constraints out of the schema and appending them to the field descriptions as prose; we call `fetch` directly, so nothing strips them for us.
 
-That reframes the asymmetry entirely. It is not laziness on our side, it is the price of sending a genuinely constrained schema: OpenAI's structured outputs accept all four keywords, Anthropic's grammar compiler does not. Opting in would mean maintaining a second, weaker schema for one provider, and trading real constraints for a guarantee that the constraints are followed. We would take that trade if we ever saw the model violate the schema in practice. The validator that re-checks every generated row against live database metadata has not caught it doing so.
+That reframes the asymmetry entirely. It is the price of sending a genuinely constrained schema: OpenAI's structured outputs accept all four keywords, Anthropic's grammar compiler does not. Opting in would mean maintaining a second, weaker schema for one provider, and trading real constraints for a guarantee that the constraints are followed. We would take that trade if we ever saw the model violate the schema in practice. The validator that re-checks every generated row against live database metadata has not caught it doing so.
 
 ## The option that appeared after we built this
 
@@ -142,7 +142,7 @@ That was true when it was written. It is not true now. Anthropic ships structure
 }
 ```
 
-Per the [structured outputs documentation](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), the supported list includes `claude-haiku-4-5-20251001`, which is the family our default model resolves to. So this is not a feature we are locked out of; it is one we have not moved to.
+Per the [structured outputs documentation](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), the supported list includes `claude-haiku-4-5-20251001`, which is the family our default model resolves to. So the feature is available to us, and we have not moved to it.
 
 We are not switching this week, and the reason is narrow rather than principled. Tool-forcing works, it is exercised on every Anthropic run we make, and it costs us zero parsing. Moving to `output_config.format` would mean re-verifying the `--max-cost` accounting against a response shape we have never measured, and re-testing the truncation behaviour that currently surfaces as a missing `tool_use` block. That is a release's worth of work to arrive at the same rows.
 

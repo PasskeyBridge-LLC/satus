@@ -111,4 +111,4 @@ satus generate
   ✓ no validation findings across 2 tables
 ```
 
-References: [PostgreSQL 17 documentation](https://www.postgresql.org/docs/17/sql-set-constraints.html) and [related satus log entry](/blog/the-cycle-breaking-heuristic-we-never-shipped).
+References: [PostgreSQL 17 documentation](https://www.postgresql.org/docs/17/sql-set-constraints.html).

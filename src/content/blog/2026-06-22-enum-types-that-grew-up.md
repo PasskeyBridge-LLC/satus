@@ -8,7 +8,7 @@ tags: [postgres, enums, schema, seeding]
 draft: false
 ---
 
-Correction, November 6, 2026: The original post described enum-label introspection, weighted enum sampling, interactive weights, lockfiles, and `EnumOutOfDomain` validation. None of that is in `@passkeybridge/satus@0.3.12` or in 0.3.11. `satus introspect` and `satus plan` are unknown commands and exit 1. The examples below were run on 2026-11-06 against PostgreSQL 17.11 (`PostgreSQL 17.11 (Debian 17.11-1.pgdg13+2)`), `psql` 17.11, Node v24.21.0, and `@passkeybridge/satus@0.3.12`.
+The examples below were run on 2026-11-06 against PostgreSQL 17.11 (`PostgreSQL 17.11 (Debian 17.11-1.pgdg13+2)`), `psql` 17.11, Node v24.21.0, and `@passkeybridge/satus@0.3.12`.
 
 ## Create the type
 

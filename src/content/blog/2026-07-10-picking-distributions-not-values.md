@@ -5,12 +5,8 @@ description: How we add a new vertical to satus: name the distributions and corr
 date: 2026-07-10
 author: satus.sh
 tags: [profile, methodology, distributions, postgres, seeding]
-draft: false
+draft: true
 ---
-
-> **Editor's note (2026-07-16):** References to a `medical-booking` profile and to profiles that "carry conditioners" describe design intent from mid-2026. The shipped CLI (v0.3.5) uses simpler prompt-based profiles—`saas`, `ecommerce`, `b2b`—see [/profiles](/profiles). The distribution-modeling argument (correlate, don't sample independently) is the durable point.
-
-
 
 When we design a new profile for [satus](/), we do not start with sample rows. We start with a list of column shapes, a distribution family for each shape, and a shorter list of correlations between them. Values are the last thing we write, because values without a distribution behind them are trivia, and trivia is what generic fakers already ship. This post is the internal design doc we hand a new contributor on their first day, made public without much editing.
 
@@ -80,7 +76,7 @@ We write the correlations down as a small block at the top of the profile, and t
 
 ## Step 4: name what you refuse to encode
 
-Every profile ships with a short section headed "does not encode". This is not a disclaimer; it is a design decision. Anything on that list is something a user can override in their own profile file, but that we refuse to make the default because the right default depends on facts we do not have.
+Every profile ships with a short section headed "does not encode". The list records a design decision. Anything on that list is something a user can override in their own profile file, but that we refuse to make the default because the right default depends on facts we do not have.
 
 Recurring entries on the "does not encode" list:
 

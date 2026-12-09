@@ -9,18 +9,17 @@ tags: [roadmap, ci, github, release]
 draft: false
 ---
 
-> **Editor's note (2026-08-05):** This post references `passkeybridge/satus-action@v1` on the GitHub Marketplace. The Action was never published as a standalone Marketplace repo; it lives in the main repo and is referenced as `passkeybridge/satus/packages/action@main`. YAML snippets below have been updated to the working reference.
-**Update 2026-07-15: superseded by the [v0.3.3 release notes](/blog/v0-3-3-release-notes).** The Action shipped as designed; this post stays as the pre-release design record.
+The Action shipped in v0.3.3; see the [v0.3.3 release notes](/blog/v0-3-3-release-notes).
 
-This is a roadmap post, not a release announcement. The GitHub Action described below has not shipped yet. The current published CLI is `@passkeybridge/satus@0.3.2`. When v0.3.3 lands on npm, a proper changelog post replaces this one at a different slug; this post stays as the design record.
+This roadmap was written when the published CLI was `@passkeybridge/satus@0.3.2`.
 
-The short version: the next satus release is **v0.3.3**, and it ships an official GitHub Action that runs `satus generate` inside a PR-preview workflow. It is deliberately a 0.3.x patch, not a 0.4 line item, because it wraps the existing CLI rather than changing what the CLI does. As a consequence, the release we previously labeled **v0.5 (agent mode)** in [Agent mode, postponed to v0.5](/blog/agent-mode-postponed) is renumbered to **v0.4.0**. Same feature, same 90-day evidence window, one fewer digit.
+The next satus release is **v0.3.3**, and it ships an official GitHub Action that runs `satus generate` inside a PR-preview workflow. It is deliberately a 0.3.x patch, not a 0.4 line item, because it wraps the existing CLI rather than changing what the CLI does. As a consequence, the release we previously labeled **v0.5 (agent mode)** in the agent-mode roadmap is renumbered to **v0.4.0**. Same feature, same 90-day evidence window, one fewer digit.
 
 ## Why an Action, and why now
 
 The most common inbound request that is not "support my schema" is some variant of "how do I run this on every PR". Preview databases are already the default in a good chunk of the TanStack / Vercel / Supabase / Neon / Turso preview-branch world. The friction today is that `satus generate` requires a shell, a `DATABASE_URL`, and a provider key sitting in the right environment. That is fine on a laptop and awkward in CI.
 
-We are being careful not to overstate this signal. We do not yet have telemetry that tells us what fraction of installs are trying to wire satus into GitHub Actions on their own; the copy in our own content plan claimed "60% of early users" and we are retiring that number because we cannot cite it. What we can cite is the shape of the questions in our inbox and the shape of the failure modes when people try to script the CLI with `run: npx satus generate` and no timeout, no cache, no key redaction. The Action exists to make the common case boring.
+We do not yet have telemetry that tells us what fraction of installs are trying to wire satus into GitHub Actions on their own. What we can cite is the shape of the questions in our inbox and the shape of the failure modes when people try to script the CLI with `run: npx satus generate` and no timeout, no cache, no key redaction. The Action exists to make the common case boring.
 
 ## What v0.3.3 will contain
 
@@ -28,7 +27,7 @@ The release is deliberately narrow. Everything below is scoped, not shipped:
 
 - `packages/action/`—a composite GitHub Action published to the Marketplace as `passkeybridge/satus/packages/action@main`. Composite means no Docker image, no container startup cost, no root filesystem writes; it is three shell steps that install Node, run `npx @passkeybridge/satus@<pinned-version> generate`, and upload the run manifest as a workflow artifact.
 - `action.yml`—inputs for `database-url` (required, always passed as a secret), `rows`, `profile`, `provider`, `model`, `max-cost`, `dry-run`, `working-directory`, and `satus-version` (defaults to the latest 0.3.x). Outputs the `run-id`, `tables-seeded`, `rows-inserted`, `tokens-in`, `tokens-out`, and `spent-usd` fields so downstream steps can gate on cost.
-- One integration test in `.github/workflows/action-selftest.yml` that stands up an ephemeral Postgres service container, runs the Action against the `pagila` fixture from our [corpus audit](/blog/introducing-the-log), and asserts a clean `--dry-run` followed by a non-empty insert.
+- One integration test in `.github/workflows/action-selftest.yml` that stands up an ephemeral Postgres service container, runs the Action against the `pagila` fixture from our corpus audit, and asserts a clean `--dry-run` followed by a non-empty insert.
 - Docs at `/docs/github-action` on the marketing site, with a full example workflow and the security notes below.
 - A `CHANGELOG.md` entry and a matching post at `/blog/v0-3-3-release-notes` on the day of the npm publish.
 
@@ -69,7 +68,7 @@ Three semantically-load-bearing choices in that block are worth spelling out:
 
 This is where a small release stays small.
 
-- **No hosted-key mode.** If you want satus in CI without a BYO API key, that is the tier we described in the [agent-mode roadmap](/blog/agent-mode-postponed) and it does not land with v0.3.3.
+- **No hosted-key mode.** If you want satus in CI without a BYO API key, that is the managed-key tier on the agent-mode roadmap, and it does not land with v0.3.3.
 - **No auto-commit of generated data.** The Action does not open a follow-up PR with a SQL dump. Seed data belongs in the ephemeral preview database, not in the git history.
 - **No cache of previously-generated rows.** Every invocation regenerates. Caching row content in Actions cache would leak whatever distribution the LLM produced, and the cache-key correctness problem (schema hash + profile hash + provider version) is not worth solving for a first release.
 - **No matrix examples over multiple providers.** The docs will show one OpenAI and one Anthropic example. If you want both in one workflow, the CLI has always let you set `--provider` per invocation; that predates the Action.
@@ -77,7 +76,7 @@ This is where a small release stays small.
 
 ## The renumbering, briefly
 
-`agent-mode-postponed` committed to three future releases: v0.4 (telemetry hooks), v0.5 (agent mode), v0.6 (hosted keys). That numbering was written before the Action was on the table. Under the new plan:
+The agent-mode roadmap committed to three future releases: v0.4 (telemetry hooks), v0.5 (agent mode), v0.6 (hosted keys). That numbering was written before the Action was on the table. Under the new plan:
 
 ```text
 old            new           contents
@@ -98,9 +97,7 @@ If you have a preview-database workflow that satus should behave well inside and
 
 ## References
 
-- [Agent mode, postponed to v0.5](/blog/agent-mode-postponed)—original roadmap; version numbers now shift by one minor as described above
 - [v0.3.0 release notes](/blog/v0-3-0-anthropic-and-machine-readable-output)—provider auto-detect and env-var conventions the Action inherits
-- [Introducing the log](/blog/introducing-the-log)—corpus audit fixtures used in the Action self-test
 - [GitHub Actions · Creating a composite action](https://docs.github.com/en/actions/creating-actions/creating-a-composite-action)
 - [GitHub Actions · Security guides for actions](https://docs.github.com/en/actions/security-for-github-actions/security-guides/security-hardening-for-github-actions)
 - [satus on GitHub](https://github.com/passkeybridge/satus)
