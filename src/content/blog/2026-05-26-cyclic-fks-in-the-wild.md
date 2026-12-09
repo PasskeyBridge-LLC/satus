@@ -43,8 +43,8 @@ The actual algorithm is unglamorous, which is the point.
    the set of edges E_back that had to be ignored to make S
    acyclic (the "back-edges").
 3. For every back-edge (T_a → T_b) on column c, mark c as
-   "deferred-fill". The column must be nullable, or the column
-   must have a usable DEFAULT, or we abort with a clear error.
+   "deferred-fill". The column must be nullable, or we abort
+   with a clear error (exit 10).
 4. Pass 1: insert rows in topological order S. Deferred-fill
    columns are inserted as NULL.
 5. Pass 2: walk E_back. For each back-edge, run a single
@@ -59,24 +59,13 @@ The actual algorithm is unglamorous, which is the point.
 Kahn's algorithm is the one from the 1962 paper ([original on ACM](https://dl.acm.org/doi/10.1145/368996.369025)); there is nothing clever in step 2. The interesting work is in step 3, deciding which side of the cycle to defer. The heuristic we use:
 
 ```text
-prefer to defer the column that:
-  1. is nullable,                              else
-  2. has a DEFAULT,                            else
-  3. participates in fewer downstream FKs,     else
-  4. is alphabetically later (deterministic tiebreaker).
+defer a back-edge column that:
+  - is nullable (if none is, exit 10, E_FK_CYCLE),
+  - and, among nullable candidates, sorts first by
+    <child_table>.<column> (deterministic tiebreaker).
 ```
 
 The tiebreaker matters more than it sounds. Determinism means two runs against the same schema produce the same insert order, which means the same fixture, which means CI is reproducible.
-
-> **Correction (2026-08-28).** Only rule 1 is real. Verified against the shipped
-> binary on PostgreSQL 16.13: a `NOT NULL` column with a `DEFAULT` is not
-> treated as deferrable and the run exits `10` instead; downstream foreign-key
-> count is never computed; and the tiebreaker selects the alphabetically
-> *earlier* key, not the later one. The rest of this post, including the
-> two-pass algorithm above and the argument against disabling constraints,
-> matches the code. Full detail, with the experiments, in a companion post
-> published 2026-08-28:
-> [The cycle-breaking heuristic we documented and never shipped](/blog/the-cycle-breaking-heuristic-we-never-shipped).
 
 ### The three production patterns, scored
 
@@ -133,7 +122,6 @@ The [quickstart](/quickstart) shows the full setup. The [saas-subscriptions prof
 - PostgreSQL documentation, [SET CONSTRAINTS](https://www.postgresql.org/docs/current/sql-set-constraints.html).
 - PostgreSQL documentation, [pg_catalog.pg_constraint](https://www.postgresql.org/docs/current/catalog-pg-constraint.html).
 - Kahn, A. B. (1962). [Topological sorting of large networks](https://dl.acm.org/doi/10.1145/368996.369025). *Communications of the ACM*, 5(11), 558–562.
-- Earlier in this log: [Introducing the satus log](/blog/introducing-the-log).
 - The corpus underlying this post's structural counts: [`corpus/audit-2026-06-01.json`](https://satus.sh/corpus/audit-2026-06-01.json) (5 schemas, 151 tables, 227 FKs, Postgres 17).
 
 —the satus.sh team

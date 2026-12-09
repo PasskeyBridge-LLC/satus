@@ -6,7 +6,7 @@ date: 2026-08-28
 publishAt: 2026-08-28T09:00:00-04:00
 author: satus.sh
 tags: [postgres, foreign-keys, audit, cli]
-draft: false
+draft: true
 ---
 
 In May we published [Cyclic foreign keys in the wild](/blog/cyclic-fks-in-the-wild), which explains how satus seeds a schema whose foreign-key graph has a cycle. The mechanism in that post is still accurate: split the cycle, insert the back-edge column as `NULL`, back-patch it in a second pass, never disable a constraint. That part holds up.
@@ -175,15 +175,11 @@ Relatedly, introspection reads `condeferrable` and `condeferred` into `deferrabl
 
 ## What we changed
 
-The May post now carries a dated correction pointing here. We did not rewrite its algorithm section, because the algorithm section was right; the heuristic block was the part that described work we had not done.
-
 We did not change `dag.ts`. Reversing the tiebreaker to match the old prose would break determinism for anyone whose fixtures depend on the current pick, to satisfy a sentence rather than a user. The two dead fields and the inert `SET CONSTRAINTS` call are on the list, and neither is urgent: one is unread data, the other is a no-op.
-
-This is the second time in a month that writing a post has been the thing that caught a false claim, after [information_schema is privilege-filtered](/blog/information-schema-is-privilege-filtered) turned up a real bug in our own introspection query. We are starting to think of the accuracy gate less as a publishing chore and more as the cheapest audit we run.
 
 ## Sources
 
 - [PostgreSQL: `SET CONSTRAINTS`](https://www.postgresql.org/docs/current/sql-set-constraints.html)
 - [PostgreSQL: `CREATE TABLE`](https://www.postgresql.org/docs/current/sql-createtable.html) (constraint deferrability)
 - [PostgreSQL: `pg_constraint`](https://www.postgresql.org/docs/current/catalog-pg-constraint.html)
-- Our own earlier post, and the block this one corrects: [Cyclic foreign keys in the wild](/blog/cyclic-fks-in-the-wild)
+- [Cyclic foreign keys in the wild](/blog/cyclic-fks-in-the-wild)

@@ -94,17 +94,7 @@ function ComparePage() {
             full data platforms. The right pick depends on what you actually need, not on which has
             the longer feature list.
           </p>
-          <p>
-            We link to each vendor's own documentation as the source of truth. If you spot a stale
-            or incorrect characterization, email{" "}
-            <a
-              href="mailto:support@satus.sh?subject=Compare%20page%20correction"
-              className="underline decoration-[var(--signal)] underline-offset-4"
-            >
-              support@satus.sh
-            </a>{" "}
-            and we'll fix it.
-          </p>
+          <p>We link to each vendor's own documentation as the source of truth.</p>
         </Prose>
 
         <p className="mt-8 max-w-[62ch] font-mono text-[11px] text-[var(--mute)]">

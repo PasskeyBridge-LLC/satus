@@ -126,7 +126,7 @@ A few things this detection deliberately does not try to handle:
 - PostgreSQL documentation, [Table Partitioning](https://www.postgresql.org/docs/current/ddl-partitioning.html).
 - PostgreSQL documentation, [ALTER TABLE](https://www.postgresql.org/docs/current/sql-altertable.html) (ENABLE / FORCE ROW LEVEL SECURITY).
 - PostgreSQL documentation, [Event Triggers](https://www.postgresql.org/docs/current/event-triggers.html).
-- Earlier in this log: [How nullable columns affect seed data](/blog/null-vs-not-null-is-not-the-question), [Cyclic foreign keys in the wild](/blog/cyclic-fks-in-the-wild).
+- Earlier in this log: [Cyclic foreign keys in the wild](/blog/cyclic-fks-in-the-wild).
 - The corpus underlying this post's structural counts: [`corpus/audit-2026-06-01.json`](https://satus.sh/corpus/audit-2026-06-01.json) (5 schemas, 151 tables, Postgres 17).
 - See also: [satus profiles](/profiles), [quickstart](/quickstart).
 

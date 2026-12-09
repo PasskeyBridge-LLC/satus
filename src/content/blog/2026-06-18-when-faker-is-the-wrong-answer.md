@@ -30,19 +30,19 @@ None of that is a bug. The library's stated purpose, repeated in its own docs, i
 
 The mismatch shows up the moment you move from "fake value" to "row a real database will accept". Five places, in roughly increasing order of pain.
 
-### 1. Foreign keys
+### Foreign keys
 
 faker has no notion of a foreign key, because faker has no notion of another table. If your `orders` table has a `customer_id` column that references `customers.id`, no `faker.string.uuid()` call will produce an ID that exists in `customers`. The standard workaround is to insert customers first, hold their IDs in an array, and pick from that array when generating orders. This works for two tables. It does not scale to a real schema, where the FK graph is a DAG (and sometimes a [cyclic one](/blog/cyclic-fks-in-the-wild)), and the right order to insert tables is something you have to compute, not guess.
 
-The corpus we audit for our test fixtures (described in [Inside the e-commerce profile](/blog/ecommerce-profile)) currently has 5 schemas, 151 tables, and 227 foreign keys across them. A hand-rolled faker script that has to keep ID arrays for each parent table, in topological order, is implementing a topological sort and a referential-integrity layer in user code. That is the job, not a detail.
+The corpus we audit for our test fixtures currently has 5 schemas, 151 tables, and 227 foreign keys across them. A hand-rolled faker script that has to keep ID arrays for each parent table, in topological order, is implementing a topological sort and a referential-integrity layer in user code. That is the job, not a detail.
 
-### 2. Uniqueness
+### Uniqueness
 
 faker.js used to ship a `faker.helpers.unique()` wrapper. It was deprecated in [issue #1785](https://github.com/faker-js/faker/issues/1785) and [removed in v8.0.0](https://github.com/faker-js/faker/releases/tag/v8.0.0) for reasons the maintainers spelled out clearly: it could not promise uniqueness across processes, it leaked memory because it had to remember every prior call, and it would silently fall back to throwing or to long retry loops as the value space ran out. The replacement guidance is "use `faker.helpers.uniqueArray()` if you need a batch, or roll your own set". Both are correct, neither is the same as "generate 100,000 rows whose `email` column will satisfy a unique constraint and whose `(tenant_id, slug)` composite will too".
 
 A `UNIQUE` constraint is a schema-level fact. Enforcing it requires the generator to know the column exists, know what other values it has already produced, and either reject duplicates or sample without replacement. faker does not see the column.
 
-### 3. Within-row correlations
+### Within-row correlations
 
 The most quietly broken faker output is a row where each cell is individually plausible and the row as a whole is impossible. The textbook case is an address:
 
@@ -60,17 +60,17 @@ Every field is a real value. The row is geographic nonsense: a Norwegian country
 
 The same issue recurs everywhere. `first_name = "Yuki"` with `email = "john@example.com"`. `birth_date = 1947-03-12` with `age = 24`. `currency = "JPY"` with `amount = 12.99`. faker has no row-level context, so it cannot keep the cells consistent. The fix in faker user code is to pass correlating options where the API supports them (`faker.location.zipCode({ state })` is one of the few), then build the rest of the address by hand. Done table by table, this is the bulk of the code in a real faker-based seeder.
 
-### 4. Distributions across rows
+### Distributions across rows
 
-`faker.commerce.price({ min: 1, max: 1000 })` samples uniformly. Real prices are not uniform; they cluster, they have modes at .99 and .95, and they have a long tail. `faker.date.between({ from, to })` samples uniformly. Real timestamps cluster around business hours, drop on weekends, and respect holidays ([the long version](/blog/timezone-bugs-found-by-seed-data)). `faker.number.int({ min: 0, max: 100 })` for an order's line count produces a flat histogram; real basket sizes are roughly geometric with a heavy peak at 1.
+`faker.commerce.price({ min: 1, max: 1000 })` samples uniformly. Real prices are not uniform; they cluster, they have modes at .99 and .95, and they have a long tail. `faker.date.between({ from, to })` samples uniformly. Real timestamps cluster around business hours, drop on weekends, and respect holidays. `faker.number.int({ min: 0, max: 100 })` for an order's line count produces a flat histogram; real basket sizes are roughly geometric with a heavy peak at 1.
 
 A test fixture sampled uniformly will exercise the equally-likely paths through the application equally often. A production-shaped fixture will exercise the paths that exist in production. The performance regression that only shows up when 70% of rows hit one partition does not show up in a uniform fixture. Neither does the off-by-one in the "first order discount" code path, because in a uniform fixture half of all customers have placed exactly fifty orders.
 
-### 5. Constraints the database actually enforces
+### Constraints the database actually enforces
 
-`NOT NULL`, `CHECK`, `EXCLUDE`, partial indexes, generated columns, domain constraints. None of these are visible to faker, because faker is not looking at the schema. We covered the CHECK case at length in [Postgres CHECK constraints: NULL and validation](/blog/check-constraints-that-lie); the short version is that a generator that does not read `pg_constraint` will produce rows the database rejects, and a generator that reads `pg_constraint` is no longer faker.
+`NOT NULL`, `CHECK`, `EXCLUDE`, partial indexes, generated columns, domain constraints. None of these are visible to faker, because faker is not looking at the schema. We covered the CHECK case at length in [Postgres CHECK constraints: NULL and validation](/blog/check-constraints-that-lie); a generator that does not read `pg_constraint` will produce rows the database rejects, and a generator that reads `pg_constraint` is no longer faker.
 
-The nullable-vs-not-nullable case is its own essay: see [How nullable columns affect seed data](/blog/null-vs-not-null-is-not-the-question). The partitioning case is in [Row-level security on partitioned Postgres tables](/blog/partitioned-tables-meet-rls). Each one is a place where a faker user ends up writing schema-aware code around a schema-unaware library.
+The partitioning case is in [Row-level security on partitioned Postgres tables](/blog/partitioned-tables-meet-rls). Each one is a place where a faker user ends up writing schema-aware code around a schema-unaware library.
 
 ## Two problems, not one
 

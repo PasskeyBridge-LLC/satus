@@ -10,7 +10,7 @@ draft: false
 
 The default answer to "what should the primary key be?" has drifted, in the last two years, from `bigserial` to `uuid`, and then, since [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562) shipped in May 2024 and PostgreSQL 18 added a built-in [`uuidv7()`](https://www.postgresql.org/docs/18/functions-uuid.html) function, from `uuid` to `uuid v7`. The migration is often justified in a single sentence: "v7 is time-ordered, so it fixes the index locality problem." That is true, and it is also not the whole picture. This post walks through what a UUID actually costs a Postgres schema, what v7 does and does not fix, and the two situations where `bigserial` or a composite key remains the honest choice.
 
-## The short version
+## Key size and insert locality
 
 UUIDv4 is 16 bytes of random data, which doubles the on-disk size of every primary key and every foreign key relative to a `bigint`, and scatters btree inserts across the leaf pages of every index the key participates in. UUIDv7 keeps the 16 bytes but restores insert locality by placing a Unix-millisecond timestamp in the high-order bits, so it eliminates most of the write-amplification argument against random UUIDs. It does not eliminate the storage argument, it does not eliminate the human-legibility argument, and it does not make composite keys obsolete. Choose the key that reflects what the row actually is, then use `bigint` when the row is naturally sequential and internal, `uuidv7` when it needs to be globally unique or externally shareable, and a composite when the row's identity is a pair.
 

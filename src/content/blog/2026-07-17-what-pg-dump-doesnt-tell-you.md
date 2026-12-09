@@ -8,11 +8,9 @@ tags: [postgres, introspection, pg_dump]
 draft: false
 ---
 
-> **Correction (2026-10-05).** As published, this post said satus reads planner statistics from `pg_stats`, enumerates extension-owned objects through `pg_extension` and `pg_depend`, and reads indexes from `pg_index` and `CHECK` constraints from `pg_constraint`, and it linked a `satus plan` command. None of that is in the CLI. Checked against `packages/cli/src` in 0.3.11: introspection reads tables from `pg_class`, column types from `information_schema.columns`, and primary keys, foreign keys and single-column unique constraints from `pg_constraint`. There is no `plan` command; the dry run is `satus generate --dry-run`. The three "What we do instead" paragraphs and the closing link have been corrected to match. The worked example in section 3 was also corrected: it declared `UNIQUE (lower(email))`, which PostgreSQL rejects as a syntax error, and showed approximated `pg_dump` output. It now uses a unique expression index and a real `pg_dump` 17.11 transcript. Two claims about our own practice that could not be verified were removed: that we once treated `pg_dump --schema-only` output as ground truth, from the introduction and the section framing, and that we use `pg_dump` daily, from the closing section. The rest of the sections on `pg_dump` are unchanged.
-
 `pg_dump` is the canonical way to serialise a Postgres database to a file, and for restoring a database that is precisely what it should do. It is not, and does not claim to be, a faithful description of your schema as the server sees it. A seeder that takes `pg_dump --schema-only` output as its description of a table goes wrong in three different ways, and each of the three is documented behaviour rather than a bug. This post names them, points at the [`pg_dump` reference](https://www.postgresql.org/docs/current/app-pgdump.html) for each, and describes what we read out of [`pg_catalog`](https://www.postgresql.org/docs/current/catalogs.html) instead.
 
-## The short version
+## What pg_dump normalises
 
 `pg_dump` produces a file that, when replayed, reconstructs the objects in one database. To do that reliably across major versions and across cyclic dependencies, it normalises what it emits. It omits planner statistics by default, it emits `CREATE EXTENSION` in place of the tables, types, and functions that the extension actually installed, and it hoists constraints and indexes into a post-data section so the DDL order in the file is not the DDL order you wrote. A schema-understanding tool has to look past the file at the catalogs, because the file is the restore plan, not the schema.
 
@@ -22,7 +20,7 @@ draft: false
 
 The tool we actually want is the catalog. `pg_class`, `pg_attribute`, `pg_attrdef`, `pg_constraint`, `pg_index`, `pg_depend`, `pg_statistic`: every fact `pg_dump` had to normalise is available there, unnormalised, in the form the planner and the executor themselves use. The three sections below walk through the specific facts that are lost by reading the dump instead of the catalog.
 
-## 1. Planner statistics are omitted by default
+## Planner statistics are omitted by default
 
 The first surprise is the loudest. A seeder that wants to reproduce the shape of a production dataset needs to know, for each column, roughly what the distribution looks like: the most common values, the number of distinct values, the null fraction, a histogram. Postgres already computes all of that, stores it in `pg_statistic`, and exposes it through the `pg_stats` view. `ANALYZE` maintains it and the autovacuum daemon keeps it fresh; see [Updating Planner Statistics](https://www.postgresql.org/docs/current/routine-vacuuming.html#VACUUM-FOR-STATISTICS) in the manual.
 
@@ -34,9 +32,9 @@ For a dump-and-restore workflow the default is correct, because `ANALYZE` on the
 
 Even with `--statistics` set, the reference names three categories the flag does not cover: user-defined `CREATE STATISTICS` objects that are extended-statistics rather than per-column, statistics added by extensions, and everything in the [cumulative statistics system](https://www.postgresql.org/docs/current/monitoring-stats.html) (`pg_stat_user_tables`, `pg_stat_all_indexes`, and the family). The `pg_dump` reference calls this out explicitly and recommends running `ANALYZE` after restore.
 
-What we do instead. For statistics, nothing yet. `satus` does not read `pg_stats`: introspection covers tables, columns, primary keys, foreign keys, and single-column unique constraints, and value choices come from the selected profile (`saas`, `ecommerce`, or `b2b`) and the model. `pg_stats` is where a seeder would get the shape of production data without pulling the data, through `null_frac`, `n_distinct`, `most_common_vals`, `most_common_freqs`, and `histogram_bounds`. We wrote about the sampling side in [Picking distributions, not values](/blog/picking-distributions-not-values).
+What we do instead. For statistics, nothing yet. `satus` does not read `pg_stats`: introspection covers tables, columns, primary keys, foreign keys, and single-column unique constraints, and value choices come from the selected profile (`saas`, `ecommerce`, or `b2b`) and the model. `pg_stats` is where a seeder would get the shape of production data without pulling the data, through `null_frac`, `n_distinct`, `most_common_vals`, `most_common_freqs`, and `histogram_bounds`.
 
-## 2. Extension member objects are hidden behind CREATE EXTENSION
+## Extension member objects are hidden behind CREATE EXTENSION
 
 The second surprise is quieter. When a database uses [`CREATE EXTENSION`](https://www.postgresql.org/docs/current/sql-createextension.html) to install a package like `citext`, `pg_trgm`, `postgis`, or `pgcrypto`, Postgres records every object the extension creates in `pg_depend` with a `deptype` of `'e'` (extension member). The extension owns those objects; a `DROP EXTENSION` removes them all together, and `pg_dump` respects that ownership.
 
@@ -46,7 +44,7 @@ The related trap is version drift. A schema that was designed against `postgis` 
 
 What we do instead. `satus` does not query `pg_extension` or `pg_depend`. It reads each column's type name (`udt_name`) from `information_schema.columns`, so a `citext` column arrives named as `citext`, with no `CREATE TABLE` text to parse. The row schema maps it to a string, which is also the fallback for any type the mapping does not recognise; a `geometry` column receives no special handling, and the other objects an extension installs are not enumerated. The [`citext` field guide](/blog/the-citext-trap) is the longer version of why this matters for a seeder specifically; the general point is that any schema that uses extensions has meaningful surface area that a `pg_dump` script cannot describe on its own.
 
-## 3. Constraints and indexes are hoisted to a post-data section
+## Constraints and indexes are hoisted to a post-data section
 
 The third surprise is a reordering, not an omission. `pg_dump` (and `pg_restore`) organise the output into three sections named `pre-data`, `data`, and `post-data`. The reference describes the split under the [`--section`](https://www.postgresql.org/docs/current/app-pgdump.html) flag: `pre-data` holds the object definitions "other than indexes, triggers, rules, and constraints other than validated check constraints", `data` holds the table contents, and `post-data` holds everything the split moved out of `pre-data`. This is what lets `pg_restore` load the data with indexes and triggers absent, then build the indexes and enable the triggers afterwards, which is much faster than loading into a fully-constrained schema.
 

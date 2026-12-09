@@ -130,4 +130,4 @@ SELECT count(*) FROM sample;
 (1 row)
 ```
 
-References: [PostgreSQL 17 documentation](https://www.postgresql.org/docs/17/app-psql.html) and [related satus log entry](/blog/agent-mode-postponed).
+References: [PostgreSQL 17 documentation](https://www.postgresql.org/docs/17/app-psql.html).

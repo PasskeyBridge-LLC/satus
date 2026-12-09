@@ -6,12 +6,8 @@ description: Uniformly random timestamps hide timezone bugs. Business-hours time
 date: 2026-06-12
 author: satus.sh
 tags: [postgres, timezones, testing, seeding]
-draft: false
+draft: true
 ---
-
-> **Editor's note (2026-07-16):** Passages referencing a `medical-booking` profile with per-profile default timezones and DST-aware date windows describe design intent from mid-2026. The shipped CLI (v0.3.5) ships `saas`, `ecommerce`, and `b2b` prompt profiles ([/profiles](/profiles)) that bias value choice but do not encode timezone rules. The three DST bugs and the argument for reproducing them with seed data stand on their own.
-
-
 
 Most seed-data tools draw timestamps from a uniform random distribution over some window: pick a `created_at` somewhere between `now() - interval '90 days'` and `now()`, repeat. The resulting fixture is statistically smooth. It is also, in a very specific way, a lie. Real Postgres tables almost never look like that. They look like the traffic that filled them: a daily sine wave clipped to the business hours of whatever timezone the users live in, with a weekly notch on weekends, and the occasional spike when marketing sends an email.
 

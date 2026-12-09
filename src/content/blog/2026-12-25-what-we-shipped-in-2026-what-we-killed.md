@@ -56,7 +56,7 @@ $ satus --version
 
 ## Releases the changelog names
 
-**2026-05-26.** npm `0.1.0` at `2026-05-26T15:49:01.936Z` and `0.1.1` at `2026-05-26T15:49:41.899Z`. The changelog section `[0.1.1]` calls that the initial public release. The log opened the same day: [Introducing the satus log](/blog/introducing-the-log). There is no `v0.1.0` or `v0.1.1` tag in the list above.
+**2026-05-26.** npm `0.1.0` at `2026-05-26T15:49:01.936Z` and `0.1.1` at `2026-05-26T15:49:41.899Z`. The changelog section `[0.1.1]` calls that the initial public release. There is no `v0.1.0` or `v0.1.1` tag in the list above.
 
 **2026-06-04.** npm `0.2.0` at `2026-06-04T14:15:13.429Z`. The changelog lists deferred-constraint handling for soft foreign-key cycles, single-CTE catalog introspection, a tarball shrink from 104 kB to 23 kB, CITEXT detection, and partitioned-parent RLS detection. There is no `v0.2.0` tag in the list above. Notes: [v0.2.0](/blog/v0-2-0-deferred-constraints-faster-planning-smaller-binary).
 
@@ -84,7 +84,7 @@ $ satus --version
 
 ## What was cut
 
-**2026-06-23.** [Agent mode, postponed to v0.5](/blog/agent-mode-postponed) is commit [`6e2938d2b78c183e9e41c427ae60fbdb5c074873`](https://github.com/PasskeyBridge-LLC/satus/commit/6e2938d2b78c183e9e41c427ae60fbdb5c074873). The editor's note dated 2026-07-16 says the June version dates shifted, and that after the 2026-07-03 renumber, v0.4.0 means agent mode. On 2026-11-22 the command is still absent. Stdout was empty. The exit code is 1.
+**2026-06-23.** Agent mode, postponed to v0.5, is commit [`6e2938d2b78c183e9e41c427ae60fbdb5c074873`](https://github.com/PasskeyBridge-LLC/satus/commit/6e2938d2b78c183e9e41c427ae60fbdb5c074873). On 2026-11-22 the command is still absent. Stdout was empty. The exit code is 1.
 
 ```
 $ satus agent
@@ -98,7 +98,7 @@ The usage text followed that line. [`docs/ROADMAP.md` at tag v0.3.13](https://gi
 
 **2026-08-27.** [`docs/CONTENT_PLAN_2026-2027.md`](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.13/docs/CONTENT_PLAN_2026-2027.md) marks two pieces cut on this date: the migration-off-the-app-builder story, and the marketing-audit article. The plan says the audit runs as the `validate-docs` build gate. `git log -S 'Cut 2026-08-27' -- docs/CONTENT_PLAN_2026-2027.md` returned [`3abfa27aafaa770432014e7340f3c7deba704e08`](https://github.com/PasskeyBridge-LLC/satus/commit/3abfa27aafaa770432014e7340f3c7deba704e08). The same release, 0.3.11, stops sending the run record unless telemetry is turned on.
 
-**2026-08-28.** [The cycle-breaking heuristic we documented and never shipped](/blog/the-cycle-breaking-heuristic-we-never-shipped) reports that three of the four published rules for choosing which foreign key to defer are not in the code. The post file was added in [`5b293c6c2417bb63012314175b53aac3c6d293d3`](https://github.com/PasskeyBridge-LLC/satus/commit/5b293c6c2417bb63012314175b53aac3c6d293d3) on 2026-08-27. The mechanism the May post describes, a nullable back-edge left `NULL` and back-patched in the same transaction, is the part the 28 August post says still holds.
+**2026-08-28.** The cycle-breaking heuristic post reports that three of the four published rules for choosing which foreign key to defer are not in the code. The post file was added in [`5b293c6c2417bb63012314175b53aac3c6d293d3`](https://github.com/PasskeyBridge-LLC/satus/commit/5b293c6c2417bb63012314175b53aac3c6d293d3) on 2026-08-27. The mechanism the May post describes, a nullable back-edge left `NULL` and back-patched in the same transaction, is the part the 28 August post says still holds.
 
 **2026-11-14.** `satus plan` is not a command. Stdout was empty. The exit code is 1.
 

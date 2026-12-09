@@ -286,7 +286,7 @@ function HowItWorksPage() {
               homegrown <code>pg_dump</code> + sed pipeline).
             </li>
             <li>
-              <strong>satus does not resell LLM tokens.</strong> You bring your own provider key —{" "}
+              <strong>satus does not resell LLM tokens.</strong> You bring your own provider key:{" "}
               <code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code> or{" "}
               <code>XAI_API_KEY</code> (xAI, included in 0.3.12). The request goes directly from
               your machine to the provider you selected (auto-detected from env, or pinned with{" "}

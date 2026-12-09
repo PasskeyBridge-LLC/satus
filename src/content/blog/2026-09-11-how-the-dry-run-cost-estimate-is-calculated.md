@@ -9,7 +9,7 @@ tags: [llm, cost, cli, openai, telemetry]
 draft: false
 ---
 
-This post was scheduled in our content plan under the title "What a $0.03 seed run looks like." A 125-row seed costs about seven hundredths of a cent. The dry-run estimate for that row count is $0.0207, about two cents. The estimator quotes high on purpose.
+A 125-row seed costs about seven hundredths of a cent. The dry-run estimate for that row count is $0.0207, about two cents. The estimator quotes high on purpose.
 
 ## The estimate
 

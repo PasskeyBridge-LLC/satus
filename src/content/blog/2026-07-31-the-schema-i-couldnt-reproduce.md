@@ -46,21 +46,21 @@ The lesson we took from it is not "add a camelCase fixture", though we did. It i
 
 None of these are new, and none of them are a subcommand. They are the things we actually open, in this order, when a report arrives.
 
-### 1. `--dry-run`, for a reporter who cannot share DDL
+### `--dry-run`, for a reporter who cannot share DDL
 
 `satus generate --dry-run` introspects the live catalog, substitutes a deterministic offline provider for the LLM, and runs the real validator. It needs no API key, sends no tokens, and writes no rows. That means we can ask a reporter to run it against their own confidential schema and send us the output, which is the cheapest way to get a signal off a database we will never see. The mechanics are covered in [A $0 dry-run](/blog/dry-run-validation).
 
-### 2. `--json`, for a machine-readable failure envelope
+### `--json`, for a machine-readable failure envelope
 
 `--json` puts exactly one JSON object on stdout and pushes human output to stderr. A pasted terminal screenshot loses the parts we need; a JSON object does not.
 
-### 3. Opt-in schema fingerprints, for clustering
+### Opt-in schema fingerprints, for clustering
 
 Since 0.3.3, `telemetry.share_failure_fingerprints` (default `false`, and `satus init` defaults the prompt to no) reports a SHA-256 of the *normalised shape* of a schema alongside the validator rule that fired first. The normalisation deliberately drops table names, column names, and default expressions, and preserves the sorted multiset of column types per table, the FK edge list by position, primary-key arity, and single-column unique arity. See `packages/cli/src/generate/fingerprint.ts`.
 
 The point is not to identify a schema. It is that two reports carrying the same fingerprint and the same `validator_class` are the same bug, and reproducing one reproduces both. The point is also that the fingerprint alone will never let us reconstruct the schema, which is why the knob can honestly default to off.
 
-### 4. A runnable failure fixture, for anything extension-shaped
+### A runnable failure fixture, for anything extension-shaped
 
 When the trigger is an extension, prose is not enough. [`examples/extension-pitfalls/`](https://github.com/PasskeyBridge-LLC/satus/tree/main/examples/extension-pitfalls) contains three idempotent SQL scripts that provoke and then correct the PostGIS, pgvector, and pgcrypto failure modes described in [Postgres extensions that trip up seeders](/blog/postgres-extensions-that-trip-up-seeders), plus a Docker runner. Handing a reporter a script that fails identically on their machine and ours converts an argument about behaviour into a diff.
 
