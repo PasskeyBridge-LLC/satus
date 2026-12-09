@@ -20,7 +20,8 @@ function acceptAnyHostname(): undefined {
 export function postgresSslOptions(url: URL): ConnectionOptions | undefined {
   const mode = sslMode(url);
   if (mode === "verify-full") return { rejectUnauthorized: true };
-  if (mode === "verify-ca") return { rejectUnauthorized: true, checkServerIdentity: acceptAnyHostname };
+  if (mode === "verify-ca")
+    return { rejectUnauthorized: true, checkServerIdentity: acceptAnyHostname };
   // Managed hosts can use certificates outside Node's default trust store.
   const host = url.searchParams.getAll("host").at(-1) || url.hostname;
   if (mode === "require" || mode === "prefer" || (mode === undefined && managedHost.test(host))) {

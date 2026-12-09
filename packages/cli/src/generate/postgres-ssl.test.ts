@@ -53,14 +53,18 @@ describe("postgresSslOptions", () => {
 
 describe("postgresClientConfig", () => {
   it("passes verify-full through to the pg client, including hostname checks", () => {
-    const client = new Client(postgresClientConfig("postgres://db.supabase.co/app?sslmode=verify-full"));
+    const client = new Client(
+      postgresClientConfig("postgres://db.supabase.co/app?sslmode=verify-full"),
+    );
     expect(client.ssl).toEqual({ rejectUnauthorized: true });
     expect(client.ssl).not.toHaveProperty("checkServerIdentity");
   });
 
   it("passes verify-ca through to the pg client and skips the hostname", () => {
     const client = new Client(
-      postgresClientConfig("postgres://db.supabase.co/app?application_name=satus&SSLMODE=Verify-CA"),
+      postgresClientConfig(
+        "postgres://db.supabase.co/app?application_name=satus&SSLMODE=Verify-CA",
+      ),
     );
     expect(client.ssl.rejectUnauthorized).toBe(true);
     expect(client.ssl.checkServerIdentity?.("evil.example", unusedCert)).toBeUndefined();
