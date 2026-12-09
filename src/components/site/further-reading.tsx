@@ -18,7 +18,6 @@ export interface ReadingLink {
 
 export const FURTHER_READING = {
   docs: [
-    { slug: "null-vs-not-null-is-not-the-question", title: "NULL vs NOT NULL is not the question" },
     { slug: "check-constraints-that-lie", title: "Check constraints that lie" },
     { slug: "enum-types-that-grew-up", title: "Enum types that grew up" },
     { slug: "the-citext-trap", title: "The CITEXT trap in Postgres unique indexes" },
@@ -30,7 +29,6 @@ export const FURTHER_READING = {
       slug: "arrays-vs-junction-tables",
       title: "Arrays vs junction tables: when Postgres arrays are a smell",
     },
-    { slug: "introducing-the-log", title: "Introducing the satus log" },
   ],
   // Posts no page outside /blog linked to on 2026-10-12 (checked against the
   // sitemap and the live HTML of every other page). Listed on /docs so each
@@ -57,10 +55,6 @@ export const FURTHER_READING = {
       title: "Seeding Stripe-shaped data without Stripe",
     },
     {
-      slug: "the-cycle-breaking-heuristic-we-never-shipped",
-      title: "The cycle-breaking heuristic we documented and never shipped",
-    },
-    {
       slug: "the-1am-deploy-that-only-failed-in-prod",
       title: "The 1am deploy that only failed in prod",
     },
@@ -73,7 +67,6 @@ export const FURTHER_READING = {
       title: "How the dry-run cost estimate is calculated",
     },
     { slug: "free-tier-priced-honestly", title: "Free tier, priced honestly" },
-    { slug: "agent-mode-postponed", title: "Agent mode, postponed to v0.5" },
     { slug: "v0-3-11-release-notes", title: "v0.3.11: two claims the code did not support" },
     { slug: "v0-3-10-release-notes", title: "v0.3.10: the 24-hour license grace is now real" },
     { slug: "v0-3-9-release-notes", title: "v0.3.9: the safety feature you couldn't turn off" },
@@ -103,10 +96,6 @@ export const FURTHER_READING = {
       title: "Generated columns are load-bearing now",
     },
     { slug: "when-faker-is-the-wrong-answer", title: "When faker.js is exactly the wrong answer" },
-    {
-      slug: "timezone-bugs-found-by-seed-data",
-      title: "Three timezone bugs we found by seeding production-shaped data",
-    },
   ],
   githubAction: [
     {
@@ -138,30 +127,8 @@ export const FURTHER_READING = {
       title: "information_schema is privilege-filtered, and it made our CI gate lie",
     },
     { slug: "partitioned-tables-meet-rls", title: "Partitioned tables meet RLS, and nobody wins" },
-    {
-      slug: "timezone-bugs-found-by-seed-data",
-      title: "Three timezone bugs we found by seeding production-shaped data",
-    },
   ],
-  profiles: [
-    {
-      slug: "medical-booking-profile",
-      title: "Inside the medical-booking profile: why appointments are harder than they seem",
-    },
-    {
-      slug: "ecommerce-profile",
-      title: "Inside the e-commerce profile: SKUs, carts, and the long tail of returns",
-    },
-    {
-      slug: "saas-subscriptions-profile",
-      title: "Inside the saas-subscriptions profile: MRR, churn, and the dunning death spiral",
-    },
-    {
-      slug: "picking-distributions-not-values",
-      title: "Profile design 101: pick distributions, not values",
-    },
-    { slug: "what-a-bad-profile-looks-like", title: "What a bad profile looks like" },
-  ],
+  profiles: [{ slug: "what-a-bad-profile-looks-like", title: "What a bad profile looks like" }],
   cli: [
     {
       slug: "v0-3-0-anthropic-and-machine-readable-output",
@@ -171,7 +138,6 @@ export const FURTHER_READING = {
       slug: "dry-run-validation",
       title: "A $0 dry-run that catches FK and constraint bugs before the LLM call",
     },
-    { slug: "introducing-the-log", title: "Introducing the satus log" },
   ],
 } as const satisfies Record<string, readonly ReadingLink[]>;
 

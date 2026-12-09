@@ -60,7 +60,7 @@ Monetary columns (`integer` or `bigint` named `amount*`, `total*`, `subtotal*`, 
 
 Enum-like status columns are drawn from the documented Stripe state set, in the rough proportions above. For subscriptions, the [status enum](https://docs.stripe.com/api/subscriptions/object#subscription_object-status) is authoritative; for invoices, satus draws from `draft`, `open`, `paid`, `uncollectible`, `void` in a mix that reflects the parent subscription's state (a `canceled` subscription's last invoice is typically `void` or `paid`, not `open`).
 
-Timestamp columns are anchored to the row's parent. A subscription's `current_period_end` is drawn from `created + billing_interval + jitter`; an invoice's `created` is drawn from `subscription.current_period_start`; a charge's `created` follows its invoice by a small positive offset. This is the same principle behind the earlier post on [timezone bugs](/blog/timezone-bugs-found-by-seed-data): plausible timestamps surface bugs that uniform ones hide.
+Timestamp columns are anchored to the row's parent. A subscription's `current_period_end` is drawn from `created + billing_interval + jitter`; an invoice's `created` is drawn from `subscription.current_period_start`; a charge's `created` follows its invoice by a small positive offset. This is the same principle behind the principle that plausible timestamps surface bugs that uniform ones hide.
 
 Boolean flags like `cancel_at_period_end` are correlated with `status`. A row with `status = 'canceled'` and `cancel_at_period_end = false` and `canceled_at IS NULL` is a schema error; satus refuses to emit it.
 

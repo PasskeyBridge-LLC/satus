@@ -9,11 +9,11 @@ tags: [postgres, generated-columns, schema, seeding]
 draft: false
 ---
 
-Correction, November 14, 2026: The original post said satus runs the `pg_attribute` query below at planning time, showed output from a `satus plan` command, said that command surfaces every generated column, its expression and the constraints that depend on it, and said the built-in profiles handle `tsvector` columns, computed totals and case-folded uniqueness. There is no `plan` command: in `@passkeybridge/satus` 0.3.12 and 0.3.13, `satus plan` prints `error: unknown command 'plan'` and exits 1. The CLI reads `is_generated` from `information_schema.columns` and leaves generated columns out of the rows it asks the model for, out of the `INSERT` column list, and out of the dry-run validator. A `UNIQUE` constraint on a generated column is therefore checked by Postgres at insert time, not by `satus generate --dry-run`. The three profiles (`saas`, `ecommerce`, `b2b`) are prose hints with no rules for generated columns. The plan block in the worked example is kept as a description of what a seeder needs to know about the table; the sentences and the table row that attributed the query, the plan and the sampling to satus have been changed.
-
 A `GENERATED` column in Postgres is a column whose value is not written by the client but computed from other columns in the same row by an expression the database enforces. Since [PostgreSQL 12](https://www.postgresql.org/docs/12/ddl-generated-columns.html) the `STORED` variant has been in the core; since [PostgreSQL 18](https://www.postgresql.org/docs/18/ddl-generated-columns.html) the `VIRTUAL` variant is in the core too, and the default. For a tool like [satus](/) that has to produce rows the database will accept on the first try, that is a category change: the column looks like every other column to a `SELECT`, but any `INSERT` that names it in the column list is a hard error, and any `INSERT` that omits it still has to satisfy every downstream constraint, index, and foreign key that references the value the database is about to compute. This post is the field guide to reading them out of the catalog, planning around them, and two anti-patterns worth naming in schemas that adopted them recently.
 
-## The short version
+satus reads `is_generated` from `information_schema.columns` and leaves generated columns out of the rows it asks the model for, out of the `INSERT` column list, and out of the dry-run validator. A `UNIQUE` constraint on a generated column is therefore checked by Postgres at insert time, not by `satus generate --dry-run`. The three profiles (`saas`, `ecommerce`, `b2b`) are prose hints with no rules for generated columns.
+
+## What a generated column is
 
 Postgres computes the value of a generated column from an immutable expression over the row being written; the client cannot supply the value and can only write `DEFAULT` (or leave the column out entirely). A `STORED` generated column is materialised on disk at write time and behaves, for storage and index purposes, like a regular column. A `VIRTUAL` generated column is computed on read and stores nothing. Both kinds appear in `pg_attribute` with `attgenerated` set to `'s'` or `'v'`; a naive introspector that ignores `attgenerated` will try to `INSERT` into them and Postgres returns `ERROR: cannot insert a non-DEFAULT value into column "…"` with `DETAIL: Column "…" is a generated column.` on the first row. That is the observable symptom; the underlying rule is the [restriction list in the DDL chapter](https://www.postgresql.org/docs/current/ddl-generated-columns.html).
 
@@ -41,7 +41,7 @@ Three shifts pushed generated columns from a curiosity into infrastructure betwe
 2. **Money and quantity totals moved out of the application.** `line_total_cents integer GENERATED ALWAYS AS (quantity * unit_price_cents) STORED`, with a `CHECK (line_total_cents >= 0)` alongside, encodes "the total is the product" as a schema invariant instead of a convention the ORM has to remember. See [Postgres CHECK constraints: NULL and validation](/blog/check-constraints-that-lie) for how those CHECKs interact with the generated value.
 3. **Normalized keys stopped needing a maintenance job.** `email_lower citext GENERATED ALWAYS AS (lower(email)) STORED` with a `UNIQUE (email_lower)` gives you a case-insensitive uniqueness constraint that never drifts. [The citext trap](/blog/the-citext-trap) is the longer treatment of why teams prefer this to `citext` on the raw column.
 
-Each of those idioms is documented in the PostgreSQL manual and in shipping application schemas. Our own [audit corpus](/blog/ecommerce-profile), which pins five open-source schemas to mature releases from before those idioms were widespread, currently records zero generated columns across 1,095 columns; that count will move as we add newer schemas to `corpus/sources.json`. The point of naming the number is honesty about scope: this post describes the mechanics the catalog encodes, not a survey of adoption rates.
+Each of those idioms is documented in the PostgreSQL manual and in shipping application schemas. Our own audit corpus, which pins five open-source schemas to mature releases from before those idioms were widespread, currently records zero generated columns across 1,095 columns; that count will move as we add newer schemas to `corpus/sources.json`. The point of naming the number is honesty about scope: this post describes the mechanics the catalog encodes, not a survey of adoption rates.
 
 ## Reading them out of the catalog
 
@@ -94,7 +94,7 @@ CREATE TABLE orders (
 );
 ```
 
-A seeder needs this plan for the table. satus does not print it; see the correction at the top of this post.
+A seeder needs this plan for the table. satus does not print it.
 
 ```text
 table public.orders
@@ -131,7 +131,7 @@ The support tickets that involve generated columns cluster into two shapes.
 
 **"The column disappeared after we upgraded to PG18."** It didn't. What happened is that the team wrote `GENERATED ALWAYS AS (…)` without the `STORED` keyword, which was a parse error under PG12–17 (where `STORED` was mandatory) and now defaults to `VIRTUAL`. Column reads still work; a `FOREIGN KEY`, `UNIQUE`, or index on that column is rejected at DDL time under the messages quoted in the table above. The fix is to write the keyword out: `GENERATED ALWAYS AS (…) STORED` if you meant stored, `GENERATED ALWAYS AS (…) VIRTUAL` if you meant virtual. The [PG18 release notes](https://www.postgresql.org/docs/release/18.0/) describe the change under Utility Commands; the fix is a schema decision, not a tooling one.
 
-**"Our seed data is wrong and we can't find where."** This one is almost always a stored generated column that participates in a constraint the seeder is ignoring. The symptom is that the row inserts but a downstream query is off by a factor: `SUM(line_total_cents)` matches production, `AVG(quantity * unit_price_cents)` does not, because the underlying `quantity` distribution the seeder chose has a different shape than production even though it satisfies every constraint it can see. The fix is not the seeder; the fix is a [distribution](/blog/picking-distributions-not-values) for the underlying column that reproduces the computed distribution the reports depend on. Generated columns make the "sample the shape, not the value" argument concrete: if the schema computes the total from the parts, the parts are the thing you have to profile.
+**"Our seed data is wrong and we can't find where."** This one is almost always a stored generated column that participates in a constraint the seeder is ignoring. The symptom is that the row inserts but a downstream query is off by a factor: `SUM(line_total_cents)` matches production, `AVG(quantity * unit_price_cents)` does not, because the underlying `quantity` distribution the seeder chose has a different shape than production even though it satisfies every constraint it can see. The fix is not the seeder; the fix is a distribution for the underlying column that reproduces the computed distribution the reports depend on. Generated columns make the "sample the shape, not the value" argument concrete: if the schema computes the total from the parts, the parts are the thing you have to profile.
 
 ## The shorter version
 

@@ -156,7 +156,7 @@ No parent rows available for orders.customer_id -> customers.id. Check that cust
 
 The last piece is the one the [troubleshooting page](/docs/troubleshooting) already recommends for the determinism gap: generate once, then capture the state with `pg_dump` or a database-branch snapshot and restore that between runs. The snapshot is a fixture in every sense above, reviewable and deterministic and free to load, and it was produced by the thing that keeps up with the schema. Regenerate it when the schema changes; hand-edit it never.
 
-## The short version
+## When to use each
 
 Use a fixture when a test needs to name the row. Use generation when a test needs the database to be full of rows that obey the schema, and when the schema is going to change. Keep the first set small enough to maintain by hand, because that is the only way it stays maintained.
 

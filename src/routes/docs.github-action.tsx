@@ -172,7 +172,7 @@ function GitHubActionPage() {
             >
               composite action
             </a>
-            , not a Docker container — three shell steps that install Node, call{" "}
+            , not a Docker container: three shell steps that install Node, call{" "}
             <code>npx @passkeybridge/satus@{SATUS_VERSION}</code>, and upload the result. No
             container startup cost, no root filesystem writes.
           </p>
@@ -381,7 +381,7 @@ function GitHubActionPage() {
             >
               action.yml
             </a>
-            , action.yml wins — file an issue.
+            , action.yml wins; file an issue.
           </p>
         </Prose>
       </Section>

@@ -121,7 +121,7 @@ CREATE POLICY tenant_isolation ON products
 
 This works for the application, which connects as a role that has RLS enforced and sets `app.tenant_id` per request. It does not work for a seeder that connects as the schema owner. RLS does not apply to table owners or to superusers by default; the policy is silently bypassed and the seeder can write any `tenant_id` into any row. `pg_dump`, `pg_restore`, and ad-hoc psql sessions running as the owner all have the same exemption. The behavior is documented in [Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html): "Superusers and roles with the BYPASSRLS attribute always bypass the row security system… Table owners normally bypass row security as well, though a table owner can choose to be subject to row security with ALTER TABLE … FORCE ROW LEVEL SECURITY."
 
-There are three honest ways to seed an RLS-protected schema without leaking tenants. They have different cost profiles, and the table is the short version.
+There are three honest ways to seed an RLS-protected schema without leaking tenants. They have different cost profiles, compared in the table.
 
 | Approach | Tenant isolation | Cost | When it fits |
 | --- | --- | --- | --- |

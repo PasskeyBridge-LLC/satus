@@ -10,7 +10,7 @@ draft: false
 
 The [three profiles](/profiles) satus ships today, `saas`, `ecommerce`, and `b2b`, are the survivors of a longer list. Before them we drafted profiles for medical booking, marketplace logistics, and a "generic" catch-all, and threw all three away. This post is a retrospective on why. If you are designing your own profile abstraction, for seed data or for any generator that has to sound like a domain, these are the shapes to avoid.
 
-Reference material: the current profiles live as short prose blocks in `packages/cli/src/generate/profiles.ts` and are documented at [/profiles](/profiles). Two earlier posts, [When Faker is the wrong answer](/blog/when-faker-is-the-wrong-answer) and [Designing the medical booking profile](/blog/medical-booking-profile), cover the case for prose-shaped profiles and the design-phase sketch we did not ship. This post is the counterpart: what the discarded drafts got wrong.
+Reference material: the current profiles live as short prose blocks in `packages/cli/src/generate/profiles.ts` and are documented at [/profiles](/profiles). An earlier post, [When Faker is the wrong answer](/blog/when-faker-is-the-wrong-answer), covers the case for prose-shaped profiles. The medical booking profile was a design-phase sketch that did not ship. This post is the counterpart: what the discarded drafts got wrong.
 
 ## Anti-pattern 1: too many knobs
 
@@ -26,7 +26,7 @@ The second draft, an early marketplace-logistics profile, sampled fields indepen
 
 The composite rows did not. Around a quarter of the `delivered` rows had `delivered_at` timestamps earlier than their `created_at`. Around a fifth of the `cancelled` rows had a non-null `delivered_at`. `in_transit` rows aged three hundred days sat next to `pending` rows created two hours ago. Nothing was type-invalid. Nothing violated a foreign key. The rows were still nonsense, because status, creation time, and delivery time are not independent columns; they are a joint state machine, and drawing from their marginals throws the joint away.
 
-The lesson is that a profile's distributions have to be phrased at the row level, not the column level. The [saas subscriptions profile](/blog/saas-subscriptions-profile) writeup goes into detail on how status legality is enforced for billing rows; the same principle applies to any timeline-shaped table. When you sketch a profile, describe the row, not the columns.
+The lesson is that a profile's distributions have to be phrased at the row level, not the column level. Status legality for billing rows is a row-level rule, and the same principle applies to any timeline-shaped table. When you sketch a profile, describe the row, not the columns.
 
 ## Anti-pattern 3: vertical assumptions in shared utilities
 
@@ -34,7 +34,7 @@ The third failure was structural, not statistical. The "generic" profile we sket
 
 The vertical assumptions had not been declared as assumptions; they were hard-coded into utilities that presented themselves as neutral. A profile can only be as domain-specific as its lowest-level helpers allow it to be, and a helper that only knows how to produce `$19.99` will drag every profile that touches it toward the same tone.
 
-The fix was to move the value-choice logic into the profile prose itself, and let the LLM handle locale, currency, and naming conventions per profile. The [ecommerce profile](/blog/ecommerce-profile) post shows the current shape: the profile block explicitly enumerates the countries, price ranges, and cent-suffix conventions it wants, so nothing has to be assumed by a shared utility further down the stack. There are still shared helpers, but they are strictly structural (topological sort, FK closure, batch inserts) and know nothing about domains.
+The fix was to move the value-choice logic into the profile prose itself, and let the LLM handle locale, currency, and naming conventions per profile. The current ecommerce profile has this shape: the profile block explicitly enumerates the countries, price ranges, and cent-suffix conventions it wants, so nothing has to be assumed by a shared utility further down the stack. There are still shared helpers, but they are strictly structural (topological sort, FK closure, batch inserts) and know nothing about domains.
 
 ## What survived
 
@@ -50,6 +50,3 @@ If you are adding a fourth, the same three checks apply. If a candidate profile 
 
 - [/profiles](/profiles)—the three shipped profiles, verbatim from `packages/cli/src/generate/profiles.ts`.
 - [When Faker is the wrong answer](/blog/when-faker-is-the-wrong-answer)—why prose-shaped profiles beat column-by-column value generators.
-- [Designing the medical booking profile](/blog/medical-booking-profile)—the design-phase sketch referenced above; not shipped in the current CLI.
-- [Designing the ecommerce profile](/blog/ecommerce-profile)—the shipped `ecommerce` profile design writeup.
-- [Designing the SaaS subscriptions profile](/blog/saas-subscriptions-profile)—row-level status legality for billing tables.

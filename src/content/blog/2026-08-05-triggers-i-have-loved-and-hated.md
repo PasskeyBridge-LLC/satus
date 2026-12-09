@@ -16,7 +16,7 @@ Everything below was measured on PostgreSQL 17.9 with a three-table schema, not 
 
 ## The four categories
 
-### 1. BEFORE row triggers that rewrite the row
+### BEFORE row triggers that rewrite the row
 
 The one I have loved. A `BEFORE INSERT ... FOR EACH ROW` trigger that returns a modified `NEW` changes the row before it lands.
 
@@ -44,7 +44,7 @@ insert into projects(org_id, name) values (1,'Apollo Two'),(2,'Zeus One')
 
 This is the good case, and it holds for surrogate keys too. If a `BEFORE INSERT` trigger overwrites the primary key, satus's downstream foreign keys still point at real parents, because they are built from `RETURNING` output rather than from what the model produced.
 
-### 2. Audit triggers
+### Audit triggers
 
 The category that is harmless per run and annoying across runs. An `AFTER INSERT OR UPDATE` trigger writing to a log table produces one audit row per seeded row:
 
@@ -62,9 +62,7 @@ The `TRUNCATE` fired nothing. Row-level triggers do not fire on `TRUNCATE`; only
 
 The fix is boring and it works: put the audit table in `exclude` in `satus.config.json` so satus never seeds it directly, and truncate it yourself in the same script that calls satus if you want a clean slate.
 
-> **Update, 2026-08-10.** As published, this section said satus truncates with `TRUNCATE ... RESTART IDENTITY CASCADE` and explained that an audit table with no foreign key back to the audited table falls outside the cascade graph and therefore survives. That was accurate for v0.3.6 and earlier, and the advice above was correct—but it only held because the audit table in this example has no FK. Give it one (`audit_rows.project_id references projects(id)`, a perfectly ordinary design) and `CASCADE` would have emptied it, with nothing louder than a `NOTICE`. [v0.3.7](/blog/v0-3-7-release-notes) drops `CASCADE`: satus now refuses to truncate rather than reach outside the run set. The paragraph has been corrected to describe current behaviour.
-
-### 3. Denormalization triggers
+### Denormalization triggers
 
 The category I have hated, because it fails silently and it fails on a column that looks fine.
 
@@ -95,7 +93,7 @@ Nine stored, two actual. Nothing errored. No constraint was violated. Every dash
 
 This is the same failure shape as the one in [Postgres CHECK constraints: NULL and validation](/blog/check-constraints-that-lie): the database accepted the row, so the tool believes it succeeded.
 
-### 4. Validation triggers
+### Validation triggers
 
 The category that is loud, and therefore fine. A `BEFORE INSERT` trigger that raises aborts the statement, and because satus wraps the entire run in one `BEGIN`/`COMMIT`, it aborts everything:
 
@@ -135,7 +133,7 @@ order by 1;
 
 So the split is clean. Everything declarative is checkable offline. Everything procedural is only knowable at insert time, and the transaction is what protects you.
 
-## The short version
+## Trigger kinds and what to do
 
 | Trigger kind | Effect on a satus run | What to do |
 | --- | --- | --- |
