@@ -98,7 +98,7 @@ The usage text followed that line. [`docs/ROADMAP.md` at tag v0.3.13](https://gi
 
 **2026-08-27.** [`docs/CONTENT_PLAN_2026-2027.md`](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.13/docs/CONTENT_PLAN_2026-2027.md) marks two pieces cut on this date: the migration-off-the-app-builder story, and the marketing-audit article. The plan says the audit runs as the `validate-docs` build gate. `git log -S 'Cut 2026-08-27' -- docs/CONTENT_PLAN_2026-2027.md` returned [`3abfa27aafaa770432014e7340f3c7deba704e08`](https://github.com/PasskeyBridge-LLC/satus/commit/3abfa27aafaa770432014e7340f3c7deba704e08). The same release, 0.3.11, stops sending the run record unless telemetry is turned on.
 
-**2026-08-28.** The cycle-breaking heuristic post reports that three of the four published rules for choosing which foreign key to defer are not in the code. The post file was added in [`5b293c6c2417bb63012314175b53aac3c6d293d3`](https://github.com/PasskeyBridge-LLC/satus/commit/5b293c6c2417bb63012314175b53aac3c6d293d3) on 2026-08-27. The mechanism the May post describes, a nullable back-edge left `NULL` and back-patched in the same transaction, is the part the 28 August post says still holds.
+**2026-08-28.** Three of the four rules the May post on cyclic foreign keys gave for choosing which foreign key to defer are not in the code. The mechanism the May post describes, a nullable back-edge left `NULL` and back-patched in the same transaction, still holds.
 
 **2026-11-14.** `satus plan` is not a command. Stdout was empty. The exit code is 1.
 
