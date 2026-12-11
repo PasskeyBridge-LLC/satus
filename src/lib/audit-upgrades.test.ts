@@ -46,7 +46,8 @@ describe("audit upgrades in the lockfile", () => {
     // vitest 2 pulled vite 5 and esbuild 0.21, both inside audit ranges.
     expect(versions("vite").some((v) => v.startsWith("5."))).toBe(false);
     expect(versions("vite")).not.toContain("7.3.6");
-    expect(versions("vite")).toContain("7.3.7");
+    expect(versions("vite")).not.toContain("7.3.7");
+    expect(versions("vite")).toContain("7.3.8");
     expect(versions("esbuild")).not.toContain("0.21.5");
 
     expect(versions("vitest")).toContain("4.1.12");
