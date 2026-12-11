@@ -11,12 +11,14 @@
  *
  * Output: corpus/bench-YYYY-MM-DD.json. Numbers come from real measurements
  * on the connected Postgres; nothing is fabricated.
+ * Uses PG connection variables and verified TLS. Set PGSSLROOTCERT for a private
+ * CA. PGSSLMODE defaults to verify-full and also accepts verify-ca.
  */
-import { Client } from "pg";
+import type { Client } from "pg";
 import { writeFileSync, mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
+import { benchmarkPostgresClient } from "./src/generate/benchmark-postgres.js";
 
-const dsn = `postgres://${process.env.PGUSER}:${process.env.PGPASSWORD}@${process.env.PGHOST}:${process.env.PGPORT}/${process.env.PGDATABASE}`;
 const SCHEMA = `satus_bench_${Math.random().toString(36).slice(2, 8)}`;
 
 const LEGACY_QUERIES = [
@@ -152,7 +154,7 @@ async function cycleIntegration(client: Client) {
 }
 
 async function main() {
-  const client = new Client({ connectionString: dsn, ssl: { rejectUnauthorized: false } });
+  const client = benchmarkPostgresClient();
   await client.connect();
   try {
     await setupCorpus(client);
