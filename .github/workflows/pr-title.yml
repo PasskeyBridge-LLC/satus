@@ -1,0 +1,41 @@
+name: PR title
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-title:
+    name: PR title
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check PR title format
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          node - <<'NODE'
+          const title = process.env.PR_TITLE || "";
+          const types = ["feat", "fix", "perf", "refactor", "docs", "test", "ci", "chore", "revert"];
+          const scopes = ["cli", "web", "docs", "blog", "ci", "deps"];
+          const re = new RegExp("^(" + types.join("|") + ")\\((" + scopes.join("|") + ")\\): [^\\s].{2,}$");
+          const errors = [];
+          if (!re.test(title)) errors.push("Title does not match <type>(<scope>): <imperative summary>.");
+          if (title.length > 72) errors.push("Title is " + title.length + " characters; the limit is 72.");
+          if (title.endsWith(".")) errors.push("Title must not end with a period.");
+          if (/\p{Extended_Pictographic}/u.test(title)) errors.push("Title must not contain emojis.");
+          if (errors.length > 0) {
+            console.error("PR title check failed for: " + title + "\n");
+            for (const e of errors) console.error("  - " + e);
+            console.error("\nFormat:         <type>(<scope>): <imperative summary, 72 characters max>");
+            console.error("Allowed types:  " + types.join(", "));
+            console.error("Allowed scopes: " + scopes.join(", "));
+            console.error("Example:        " + types[0] + "(" + scopes[0] + "): add a short imperative summary");
+            console.error("Lowercase type and scope, no trailing period, no emojis, no agent or lane prefixes.");
+            process.exit(1);
+          }
+          console.log("PR title OK: " + title);
+          NODE
