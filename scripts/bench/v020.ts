@@ -10,12 +10,13 @@
  * which the pooled Supabase connection in this sandbox does not allow.
  * Unit tests (packages/cli/src/generate/dag.test.ts) cover the algorithm;
  * the integration test is queued for the release CI runner (local Postgres).
+ * Uses PG connection variables and verified TLS. Set PGSSLROOTCERT for a private
+ * CA. PGSSLMODE defaults to verify-full and also accepts verify-ca.
  */
-import { Client } from "pg";
 import { writeFileSync, mkdirSync, statSync } from "node:fs";
 import { dirname } from "node:path";
+import { benchmarkPostgresClient } from "../../packages/cli/src/generate/benchmark-postgres.js";
 
-const dsn = `postgres://${process.env.PGUSER}:${process.env.PGPASSWORD}@${process.env.PGHOST}:${process.env.PGPORT}/${process.env.PGDATABASE}`;
 const SCHEMA = "public";
 
 const LEGACY_QUERIES = [
@@ -58,7 +59,7 @@ async function timeIt(fn: () => Promise<unknown>, iters: number): Promise<number
 }
 
 async function main() {
-  const client = new Client({ connectionString: dsn, ssl: { rejectUnauthorized: false } });
+  const client = benchmarkPostgresClient();
   await client.connect();
   try {
     const tableCount = await client.query(

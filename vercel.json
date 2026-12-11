@@ -1,5 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": {
+    "deploymentEnabled": {
+      "codex/pqc-benchmark-postgres-tls": false
+    }
+  },
   "crons": [
     {
       "path": "/api/internal/email/queue/process",
