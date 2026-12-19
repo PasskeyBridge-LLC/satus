@@ -19,7 +19,7 @@ import { PageShell } from "@/components/site/chrome";
 import { Prose, Section, type SectionMeta } from "@/components/site/primitives";
 
 const SITE_URL = "https://satus.sh";
-const EFFECTIVE_DATE = "May 26, 2026";
+const EFFECTIVE_DATE = "December 19, 2026";
 
 const SECTIONS: ReadonlyArray<SectionMeta> = [
   { id: "acceptance", n: "01", label: "Acceptance" },
@@ -45,7 +45,7 @@ export const Route = createFileRoute("/terms")({
       {
         name: "description",
         content:
-          "Terms of Service for the satus.sh CLI and marketing site, operated by PasskeyBridge LLC. Effective May 26, 2026.",
+          "Terms of Service for the satus.sh CLI and marketing site, operated by PasskeyBridge LLC. Effective December 19, 2026.",
       },
       {
         property: "og:title",
@@ -137,6 +137,16 @@ function TermsPage() {
             All title and intellectual property rights in the Service remain with PasskeyBridge LLC.
             Nothing in these terms transfers ownership of the source code, the trademarks{" "}
             <em>satus</em>, <em>satus.sh</em>, or the satus wordmark.
+          </p>
+          <p>
+            Anthropic, and all other artificial intelligence services, model providers, automated
+            systems, and agents, are prohibited from using information, outputs, interfaces,
+            documentation, or access obtained from the Service to reverse-engineer, decompile,
+            disassemble, reconstruct, replicate, or derive the underlying technology, architecture,
+            algorithms, source code, models, or proprietary methods of the Service, whether directly
+            or through automated or AI-assisted analysis. This paragraph does not restrict crawling
+            or indexing of publicly available pages by search engines or artificial intelligence
+            services for search and indexing.
           </p>
         </Prose>
       </Section>
