@@ -138,4 +138,39 @@ describe("action.yml passes inputs through env", () => {
     const ran = runScript(paste(CLOSING_PAYLOAD), { INPUT_MODEL: "x" });
     expect(ran.stdout.split("\n")).toContain("injected");
   });
+
+  it("reports tables-seeded=0 for dry_run even when planned tables are listed", () => {
+    const dir = mkdtempSync(join(tmpdir(), "satus-action-dryrun-"));
+    const stub = join(dir, "bin", "satus");
+    const githubOutput = join(dir, "github-output");
+    spawnSync("mkdir", ["-p", join(dir, "bin")]);
+    writeFileSync(
+      stub,
+      `#!/usr/bin/env bash\necho '{"status":"dry_run","tables":[{"name":"users","will_insert":10},{"name":"orders","will_insert":10}]}'\n`,
+    );
+    chmodSync(stub, 0o755);
+    writeFileSync(join(dir, "run.sh"), run);
+    const res = spawnSync("bash", [join(dir, "run.sh")], {
+      cwd: dir,
+      env: {
+        PATH: `${join(dir, "bin")}:${process.env.PATH ?? ""}`,
+        GITHUB_OUTPUT: githubOutput,
+        DATABASE_URL: "postgres://localhost/none",
+        INPUT_ROWS: "10",
+        INPUT_PROFILE: "saas",
+        INPUT_PROVIDER: "",
+        INPUT_MODEL: "",
+        INPUT_MAX_COST: "1.00",
+        INPUT_DRY_RUN: "true",
+        INPUT_TRUNCATE: "false",
+        INPUT_FORCE: "false",
+        INPUT_SATUS_VERSION: "0.0.0",
+      },
+      encoding: "utf8",
+    });
+    expect(res.status, res.stderr).toBe(0);
+    const outputs = readFileSync(githubOutput, "utf8");
+    expect(outputs).toContain("tables-seeded=0\n");
+    expect(outputs).toContain("rows-inserted=0\n");
+  });
 });
