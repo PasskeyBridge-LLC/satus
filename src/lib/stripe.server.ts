@@ -29,6 +29,44 @@ export function getStripeSecretKey(env: StripeEnv): string {
   return env === "sandbox" ? getEnv("STRIPE_SANDBOX_SECRET_KEY") : getEnv("STRIPE_LIVE_SECRET_KEY");
 }
 
+/**
+ * The Stripe environment this build is configured for, derived from the
+ * publishable key exactly as the browser derives it (`lib/stripe.ts`), so
+ * client and server can never disagree. `import.meta.env` is inlined at build
+ * time and present in every server context; `process.env` is the fallback for
+ * tooling that runs outside a Vite build. Null when payments are not
+ * configured at all.
+ */
+export function configuredStripeEnvironment(): StripeEnv | null {
+  const token: string | undefined =
+    import.meta.env.VITE_PAYMENTS_CLIENT_TOKEN || process.env.VITE_PAYMENTS_CLIENT_TOKEN;
+  if (token?.startsWith("pk_test_")) return "sandbox";
+  if (token?.startsWith("pk_live_")) return "live";
+  return null;
+}
+
+/**
+ * Check a caller-supplied environment against the one this deployment is
+ * built for. The browser sends `environment` so that the server can pick the
+ * matching secret key, but it is still client input: without this check a
+ * request could ask a live deployment to create a sandbox session (or the
+ * reverse) whenever both key sets are configured. Returns the environment
+ * when it matches; throws otherwise.
+ */
+export function assertStripeEnvironment(requested: unknown): StripeEnv {
+  if (requested !== "sandbox" && requested !== "live") {
+    throw new Error("Invalid Stripe environment");
+  }
+  const configured = configuredStripeEnvironment();
+  if (!configured) {
+    throw new Error("Stripe payments are not configured for this deployment");
+  }
+  if (requested !== configured) {
+    throw new Error(`Stripe environment mismatch: this deployment is configured for ${configured}`);
+  }
+  return requested;
+}
+
 export function createStripeClient(env: StripeEnv): Stripe {
   // Fetch-based http client so the same code runs on Node lambdas and
   // workers-style runtimes alike.
