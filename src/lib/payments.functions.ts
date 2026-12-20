@@ -12,7 +12,7 @@
  */
 
 import { createServerFn } from "@tanstack/react-start";
-import { createStripeClient, type StripeEnv } from "@/lib/stripe.server";
+import { assertStripeEnvironment, createStripeClient, type StripeEnv } from "@/lib/stripe.server";
 
 // Whitelist of price IDs we ship to customers. The server refuses anything
 // else so a crafted ?price=... query string can't open checkout for an
@@ -48,7 +48,11 @@ export const createCheckoutSession = createServerFn({ method: "POST" })
     },
   )
   .handler(async ({ data }) => {
-    const stripe = createStripeClient(data.environment);
+    // The browser's `environment` is client input. Refuse it unless it is the
+    // environment this deployment was built for, so production can never be
+    // asked to open a sandbox checkout (or the reverse).
+    const environment = assertStripeEnvironment(data.environment);
+    const stripe = createStripeClient(environment);
 
     // Resolve the human-readable priceId (`lookup_key`) to Stripe's
     // internal price id. Stable across sandbox and live.
