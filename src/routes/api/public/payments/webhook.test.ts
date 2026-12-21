@@ -23,20 +23,47 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type {
+  EnqueueTransactionalEmailInput,
+  EnqueueTransactionalEmailResult,
+} from "@/lib/email-enqueue.server";
+import type { WebhookFailureArgs } from "@/lib/webhook-alerts.server";
+
 vi.mock("@/lib/stripe.server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/stripe.server")>();
   return { ...actual, createStripeClient: () => stripeStub };
 });
 
 vi.mock("@/integrations/supabase/client.server", () => ({ supabaseAdmin: dbStub }));
-vi.mock("@/lib/webhook-alerts.server", () => ({ notifyWebhookFailure: () => {} }));
+vi.mock("@/lib/webhook-alerts.server", () => ({
+  notifyWebhookFailure: (args: WebhookFailureArgs) => {
+    alertCalls.push(args);
+    calls.push({ op: "notifyWebhookFailure", arg: args });
+    return Promise.resolve();
+  },
+}));
+vi.mock("@/lib/email-enqueue.server", () => ({
+  enqueueTransactionalEmail: (args: EnqueueTransactionalEmailInput) => {
+    calls.push({ op: "enqueueEmail", arg: args });
+    return emailEnqueueImpl(args);
+  },
+}));
 
 type StubCall = { op: string; arg: unknown };
 
 const calls: StubCall[] = [];
+const alertCalls: WebhookFailureArgs[] = [];
 let invoicePaymentsResult: Array<{ invoice: unknown }> = [];
 let invoiceRetrieveResult: unknown = null;
 let subscriptionRetrieveResult: unknown = null;
+let existingLicenseRow: { license_key: string } | null = null;
+let emailEnqueueImpl: (
+  args: EnqueueTransactionalEmailInput,
+) => Promise<EnqueueTransactionalEmailResult> = async () => ({
+  ok: true,
+  status: "queued",
+  messageId: "msg_fixture",
+});
 
 const stripeStub = {
   invoices: {
@@ -59,14 +86,14 @@ const stripeStub = {
   },
 };
 
-/** Records every table touched and every upsert. Reads find no row. */
+/** Records every table touched and every upsert. */
 const dbStub = {
   from: (table: string) => {
     calls.push({ op: "db.from", arg: table });
     const chain = {
       select: () => chain,
       eq: () => chain,
-      maybeSingle: () => Promise.resolve({ data: null }),
+      maybeSingle: () => Promise.resolve({ data: existingLicenseRow, error: null }),
       upsert: (row: unknown) => {
         calls.push({ op: "db.upsert", arg: row });
         return Promise.resolve({ error: null });
@@ -83,13 +110,21 @@ const realFetch = globalThis.fetch;
 
 beforeEach(() => {
   calls.length = 0;
+  alertCalls.length = 0;
   invoicePaymentsResult = [];
   invoiceRetrieveResult = null;
   subscriptionRetrieveResult = null;
-  // The email route is reached through fetch; record and succeed.
+  existingLicenseRow = null;
+  emailEnqueueImpl = async () => ({
+    ok: true,
+    status: "queued",
+    messageId: "msg_fixture",
+  });
+  // Webhook must enqueue in-process — never call fetch (which would risk
+  // posting SUPABASE_SERVICE_ROLE_KEY to production when PUBLIC_SITE_URL is unset).
   globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     calls.push({ op: "fetch", arg: { url: String(url), body: init?.body } });
-    return new Response("{}", { status: 200 });
+    throw new Error(`unexpected fetch call to ${String(url)}`);
   }) as typeof fetch;
 });
 
@@ -219,12 +254,19 @@ describe("handleCheckoutCompleted", () => {
     });
   });
 
-  it("still issues a satus license, and emails the key", async () => {
+  it("still issues a satus license, and emails the key in-process with no HTTP self-fetch", async () => {
     subscriptionRetrieveResult = subscription(satusPrice, satusMetadata);
 
     await handleCheckoutCompleted(session({ metadata: satusMetadata }), "live");
 
-    expect(ops()).toEqual(["subscriptions.retrieve", "db.from", "db.from", "db.upsert", "fetch"]);
+    expect(ops()).toEqual([
+      "subscriptions.retrieve",
+      "db.from",
+      "db.from",
+      "db.upsert",
+      "enqueueEmail",
+    ]);
+    expect(ops()).not.toContain("fetch");
     const upsert = calls.find((c) => c.op === "db.upsert")!.arg as Record<string, unknown>;
     expect(upsert).toMatchObject({
       email: "buyer@example.com",
@@ -235,11 +277,64 @@ describe("handleCheckoutCompleted", () => {
       revoked_at: null,
     });
     expect(String(upsert.license_key)).toMatch(/^satus_live_[0-9a-f]{32}$/);
-    const mail = calls.find((c) => c.op === "fetch")!.arg as { body: string };
-    expect(JSON.parse(mail.body)).toMatchObject({
+    const mail = calls.find((c) => c.op === "enqueueEmail")!.arg as EnqueueTransactionalEmailInput;
+    expect(mail).toMatchObject({
       templateName: "license-delivery",
       recipientEmail: "Buyer@Example.com",
+      idempotencyKey: "license-sub_fixture",
     });
+  });
+
+  it("propagates license-delivery enqueue failures so the webhook returns 500 for Stripe retry", async () => {
+    subscriptionRetrieveResult = subscription(satusPrice, satusMetadata);
+    emailEnqueueImpl = async () => ({
+      ok: false,
+      status: "error",
+      error: "Failed to enqueue email",
+    });
+
+    await expect(
+      handleCheckoutCompleted(session({ metadata: satusMetadata }), "live", "evt_enqueue_fail"),
+    ).rejects.toThrow(/license-delivery email enqueue failed/);
+  });
+
+  it("reuses the existing license key and idempotency key on Stripe retry", async () => {
+    subscriptionRetrieveResult = subscription(satusPrice, satusMetadata);
+    existingLicenseRow = { license_key: "satus_live_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" };
+
+    await handleCheckoutCompleted(session({ metadata: satusMetadata }), "live", "evt_retry");
+
+    const upsert = calls.find((c) => c.op === "db.upsert")!.arg as Record<string, unknown>;
+    expect(upsert.license_key).toBe("satus_live_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    const mail = calls.find((c) => c.op === "enqueueEmail")!.arg as EnqueueTransactionalEmailInput;
+    expect(mail.idempotencyKey).toBe("license-sub_fixture");
+    expect(mail.templateData?.licenseKey).toBe("satus_live_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  });
+
+  it("alerts ops without throwing when license-delivery is suppressed", async () => {
+    subscriptionRetrieveResult = subscription(satusPrice, satusMetadata);
+    emailEnqueueImpl = async () => ({
+      ok: false,
+      status: "suppressed",
+      reason: "email_suppressed",
+      suppressionReason: "bounce",
+      messageId: "msg_suppressed",
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await expect(
+      handleCheckoutCompleted(session({ metadata: satusMetadata }), "live", "evt_suppressed"),
+    ).resolves.toBeUndefined();
+
+    expect(alertCalls).toHaveLength(1);
+    expect(alertCalls[0]).toMatchObject({
+      eventId: "evt_suppressed:license-email-suppressed",
+      eventType: "checkout.session.completed:license-email-suppressed",
+      environment: "live",
+    });
+    expect(String(alertCalls[0].error)).toContain("bounce");
+    expect(String(alertCalls[0].error)).toContain("sub_fixture");
+    expect(warnSpy).toHaveBeenCalled();
   });
 
   it("refuses to guess about a satus-named product with no marker", async () => {
@@ -371,6 +466,105 @@ function mismatchedSignatureRequest(): Request {
     }),
   });
 }
+
+async function signedWebhookRequest(
+  payload: Record<string, unknown>,
+  secret: string,
+): Promise<Request> {
+  const body = JSON.stringify(payload);
+  const ts = Math.floor(Date.now() / 1000);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sigBuf = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${ts}.${body}`));
+  const v1 = Array.from(new Uint8Array(sigBuf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+  return new Request(WEBHOOK_URL, {
+    method: "POST",
+    headers: { "stripe-signature": `t=${ts},v1=${v1}` },
+    body,
+  });
+}
+
+describe("POST license email failure and suppression responses", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it("returns 500 and triggers notifyWebhookFailure when license-delivery enqueue fails", async () => {
+    vi.stubEnv("PAYMENTS_LIVE_WEBHOOK_SECRET", FIXTURE_WEBHOOK_SECRET);
+    subscriptionRetrieveResult = subscription(satusPrice, satusMetadata);
+    emailEnqueueImpl = async () => ({
+      ok: false,
+      status: "error",
+      error: "Failed to enqueue email",
+    });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const req = await signedWebhookRequest(
+      {
+        id: "evt_enqueue_500",
+        object: "event",
+        type: "checkout.session.completed",
+        livemode: true,
+        data: { object: session({ metadata: satusMetadata }) },
+      },
+      FIXTURE_WEBHOOK_SECRET,
+    );
+
+    const res = await postHandler()({ request: req });
+
+    expect(res.status).toBe(500);
+    expect(alertCalls).toHaveLength(1);
+    expect(alertCalls[0]).toMatchObject({
+      eventId: "evt_enqueue_500",
+      eventType: "checkout.session.completed",
+      environment: "live",
+    });
+  });
+
+  it("returns 200 and raises an ops alert without retry loop when license-delivery is suppressed", async () => {
+    vi.stubEnv("PAYMENTS_LIVE_WEBHOOK_SECRET", FIXTURE_WEBHOOK_SECRET);
+    subscriptionRetrieveResult = subscription(satusPrice, satusMetadata);
+    emailEnqueueImpl = async () => ({
+      ok: false,
+      status: "suppressed",
+      reason: "email_suppressed",
+      suppressionReason: "complaint",
+      messageId: "msg_sup_200",
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const req = await signedWebhookRequest(
+      {
+        id: "evt_suppressed_200",
+        object: "event",
+        type: "checkout.session.completed",
+        livemode: true,
+        data: { object: session({ metadata: satusMetadata }) },
+      },
+      FIXTURE_WEBHOOK_SECRET,
+    );
+
+    const res = await postHandler()({ request: req });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ received: true });
+    expect(alertCalls).toHaveLength(1);
+    expect(alertCalls[0]).toMatchObject({
+      eventId: "evt_suppressed_200:license-email-suppressed",
+      eventType: "checkout.session.completed:license-email-suppressed",
+      environment: "live",
+    });
+  });
+});
 
 describe("signature failure log level", () => {
   afterEach(() => {

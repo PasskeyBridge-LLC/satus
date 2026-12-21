@@ -78,7 +78,7 @@ afterEach(() => {
 type CheckoutInput = {
   priceId: string;
   quantity?: number;
-  returnUrl: string;
+  returnUrl?: string;
   environment: string;
 };
 
@@ -87,12 +87,12 @@ const checkout = createCheckoutSession as unknown as (opts: {
   data: CheckoutInput;
 }) => Promise<string | null>;
 
-function input(environment: string): { data: CheckoutInput } {
+function input(environment: string, extra: Partial<CheckoutInput> = {}): { data: CheckoutInput } {
   return {
     data: {
       priceId: "satus_pro_monthly",
-      returnUrl: "https://satus.sh/checkout/success",
       environment,
+      ...extra,
     },
   };
 }
@@ -164,5 +164,29 @@ describe("createCheckoutSession", () => {
     configureBuild(SANDBOX_PK);
     await expect(checkout(input("sandbox"))).resolves.toBe("cs_fixture_secret");
     expect(createdFor).toEqual(["sandbox"]);
+  });
+  it("constructs return_url on the server and ignores a hostile client-supplied returnUrl", async () => {
+    configureBuild(LIVE_PK);
+    await expect(
+      checkout(
+        input("live", {
+          returnUrl: "https://attacker.example/phish?session_id={CHECKOUT_SESSION_ID}",
+        }),
+      ),
+    ).resolves.toBe("cs_fixture_secret");
+    expect(sessionsCreate).toHaveBeenCalledTimes(1);
+    const params = sessionsCreate.mock.calls[0][0] as { return_url: string };
+    expect(params.return_url).toBe(
+      "https://satus.sh/checkout/success?session_id={CHECKOUT_SESSION_ID}",
+    );
+    expect(params.return_url).not.toContain("attacker.example");
+  });
+  it("works when callers omit returnUrl completely", async () => {
+    configureBuild(LIVE_PK);
+    await expect(checkout(input("live"))).resolves.toBe("cs_fixture_secret");
+    const params = sessionsCreate.mock.calls[0][0] as { return_url: string };
+    expect(params.return_url).toBe(
+      "https://satus.sh/checkout/success?session_id={CHECKOUT_SESSION_ID}",
+    );
   });
 });
