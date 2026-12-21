@@ -132,11 +132,6 @@ function CheckoutPage() {
     );
   }
 
-  const returnUrl =
-    typeof window !== "undefined"
-      ? `${window.location.origin}/checkout/success?session_id={CHECKOUT_SESSION_ID}`
-      : `${SITE_URL}/checkout/success?session_id={CHECKOUT_SESSION_ID}`;
-
   return (
     <main className="satus-fade min-h-dvh bg-[var(--paper)] px-6 py-12 text-[var(--ink)] md:py-16">
       <div className="mx-auto w-full max-w-[820px]">
@@ -167,7 +162,7 @@ function CheckoutPage() {
         </div>
 
         <div className="mt-8">
-          <StripeEmbeddedCheckout priceId={price} quantity={qty} returnUrl={returnUrl} />
+          <StripeEmbeddedCheckout priceId={price} quantity={qty} />
         </div>
 
         <p className="mt-8 max-w-[60ch] font-mono text-[11px] text-[var(--mute)]">
