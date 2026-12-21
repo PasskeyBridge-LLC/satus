@@ -64,6 +64,47 @@ function getRetryAfterSeconds(error: unknown): number {
   return 60;
 }
 
+async function isQueuedLicenseRevoked(
+  supabase: EmailQueueClient,
+  payload: QueuedEmail["message"],
+): Promise<boolean> {
+  // Existing jobs contain the checkout idempotency key and the rendered activation command.
+  // Scope the lookup by subscription and environment so the license key stays out of the URL.
+  const subscriptionId =
+    typeof payload.idempotency_key === "string"
+      ? /^license-(sub_\w+)$/.exec(payload.idempotency_key)?.[1]
+      : undefined;
+  const activation =
+    typeof payload.text === "string"
+      ? /^satus activate (satus_(live|test)_[a-f0-9]{32})\r?$/m.exec(payload.text)
+      : null;
+  if (!activation) throw new Error("Queued license reference is missing or invalid");
+
+  const [, queuedKey, keyMode] = activation;
+  const query = supabase
+    .from("licenses")
+    .select("license_key, revoked_at")
+    .eq("environment", keyMode === "live" ? "live" : "sandbox");
+
+  // The internal send route also accepts custom idempotency keys. Narrow those
+  // lookups by the key's last four characters and match the complete key locally.
+  if (!subscriptionId) {
+    const { data: candidates, error } = await query.like("license_key", `%${queuedKey.slice(-4)}`);
+    const license = candidates?.find((candidate) => candidate.license_key === queuedKey);
+    if (error || !license) throw new Error("Could not read the queued license");
+    return Boolean(license.revoked_at);
+  }
+
+  const { data: license, error } = await query
+    .eq("stripe_subscription_id", subscriptionId)
+    .single();
+  // Keep lookup errors in the normal retry path, including database 403s and 429s.
+  if (error || !license) throw new Error("Could not read the queued license");
+  if (license.revoked_at) return true;
+  if (license.license_key !== queuedKey) throw new Error("Queued license key no longer matches");
+  return false;
+}
+
 async function moveToDlq(
   supabase: EmailQueueClient,
   queue: string,
@@ -280,23 +321,39 @@ async function handleQueueProcess(request: Request) {
             }
           : {};
 
-        await sendResendEmail({
-          to: payload.to,
-          from: payload.from,
-          subject: payload.subject,
-          html: payload.html,
-          text: payload.text,
-          headers: unsubscribeHeaders,
-          idempotencyKey: payload.idempotency_key || payload.message_id,
-        });
+        const revoked =
+          queue === "transactional_emails" &&
+          payload.label === "license-delivery" &&
+          (await isQueuedLicenseRevoked(supabase, payload));
 
-        // Log success
-        await supabase.from("email_send_log").insert({
+        if (!revoked) {
+          await sendResendEmail({
+            to: payload.to,
+            from: payload.from,
+            subject: payload.subject,
+            html: payload.html,
+            text: payload.text,
+            headers: unsubscribeHeaders,
+            idempotencyKey: payload.idempotency_key || payload.message_id,
+          });
+        }
+
+        const { error: logError } = await supabase.from("email_send_log").insert({
           message_id: payload.message_id,
           template_name: payload.label || queue,
           recipient_email: payload.to,
-          status: "sent",
+          status: revoked ? "suppressed" : "sent",
+          ...(revoked ? { error_message: "License revoked before dispatch" } : {}),
         });
+        if (revoked && logError) throw new Error("Could not log revoked license delivery");
+
+        if (revoked) {
+          console.warn("Skipping revoked license delivery", {
+            queue,
+            msg_id: msg.msg_id,
+            message_id: payload.message_id,
+          });
+        }
 
         // Delete from queue
         const { error: delError } = await supabase.rpc("delete_email", {
@@ -304,13 +361,18 @@ async function handleQueueProcess(request: Request) {
           message_id: msg.msg_id,
         });
         if (delError) {
-          console.error("Failed to delete sent message from queue", {
-            queue,
-            msg_id: msg.msg_id,
-            error: delError,
-          });
+          console.error(
+            revoked
+              ? "Failed to delete revoked license email from queue"
+              : "Failed to delete sent message from queue",
+            {
+              queue,
+              msg_id: msg.msg_id,
+              error: delError,
+            },
+          );
         }
-        totalProcessed++;
+        if (!revoked) totalProcessed++;
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error);
         console.error("Email send failed", {
