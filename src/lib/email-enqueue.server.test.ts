@@ -104,7 +104,7 @@ describe("enqueueTransactionalEmail", () => {
       recipientEmail: "Buyer@Example.com",
       idempotencyKey: "license-sub_123",
       templateData: {
-        licenseKey: "satus_live_0123456789abcdef0123456789abcdef",
+        licenseKey: "satus_test_example_placeholder_key",
         planLabel: "Pro · monthly",
         renewsOn: "2027-01-21",
       },
