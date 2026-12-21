@@ -12,6 +12,7 @@
  */
 
 import { createServerFn } from "@tanstack/react-start";
+import { resolveCheckoutReturnUrl } from "@/lib/checkout-origin.server";
 import { assertStripeEnvironment, createStripeClient, type StripeEnv } from "@/lib/stripe.server";
 
 // Whitelist of price IDs we ship to customers. The server refuses anything
@@ -26,33 +27,35 @@ import { assertStripeEnvironment, createStripeClient, type StripeEnv } from "@/l
 const ALLOWED_PRICE_IDS = new Set<string>(["satus_pro_monthly", "satus_pro_yearly"]);
 
 export const createCheckoutSession = createServerFn({ method: "POST" })
-  .inputValidator(
-    (data: { priceId: string; quantity?: number; returnUrl: string; environment: StripeEnv }) => {
-      if (!/^[a-zA-Z0-9_-]+$/.test(data.priceId)) {
-        throw new Error("Invalid priceId");
-      }
-      if (!ALLOWED_PRICE_IDS.has(data.priceId)) {
-        throw new Error("Unknown priceId");
-      }
-      if (data.environment !== "sandbox" && data.environment !== "live") {
-        throw new Error("Invalid environment");
-      }
-      if (typeof data.returnUrl !== "string" || data.returnUrl.length > 2048) {
-        throw new Error("Invalid returnUrl");
-      }
-      const qty = data.quantity ?? 1;
-      if (!Number.isInteger(qty) || qty < 1 || qty > 100) {
-        throw new Error("Invalid quantity");
-      }
-      return { ...data, quantity: qty };
-    },
-  )
+  .inputValidator((data: { priceId: string; quantity?: number; environment: StripeEnv }) => {
+    if (!/^[a-zA-Z0-9_-]+$/.test(data.priceId)) {
+      throw new Error("Invalid priceId");
+    }
+    if (!ALLOWED_PRICE_IDS.has(data.priceId)) {
+      throw new Error("Unknown priceId");
+    }
+    if (data.environment !== "sandbox" && data.environment !== "live") {
+      throw new Error("Invalid environment");
+    }
+    const qty = data.quantity ?? 1;
+    if (!Number.isInteger(qty) || qty < 1 || qty > 100) {
+      throw new Error("Invalid quantity");
+    }
+    // Deliberately pick only validated fields so any client-supplied returnUrl
+    // (including from older cached bundles or hostile callers) is ignored.
+    return {
+      priceId: data.priceId,
+      quantity: qty,
+      environment: data.environment,
+    };
+  })
   .handler(async ({ data }) => {
     // The browser's `environment` is client input. Refuse it unless it is the
     // environment this deployment was built for, so production can never be
     // asked to open a sandbox checkout (or the reverse).
     const environment = assertStripeEnvironment(data.environment);
     const stripe = createStripeClient(environment);
+    const returnUrl = resolveCheckoutReturnUrl({ environment });
 
     // Resolve the human-readable priceId (`lookup_key`) to Stripe's
     // internal price id. Stable across sandbox and live.
@@ -68,7 +71,7 @@ export const createCheckoutSession = createServerFn({ method: "POST" })
       line_items: [{ price: stripePrice.id, quantity: data.quantity }],
       mode: isRecurring ? "subscription" : "payment",
       ui_mode: "embedded_page",
-      return_url: data.returnUrl,
+      return_url: returnUrl,
       // Full compliance handling: Stripe calculates/collects/files/remits
       // tax for buyers in ~80 supported countries; falls back to calc-only
       // elsewhere. +3.5%/txn, accepted per the build-time decision.

@@ -27,6 +27,10 @@ import type Stripe from "stripe";
 import { createFileRoute } from "@tanstack/react-router";
 import { createStripeClient, type StripeEnv, verifyWebhook } from "@/lib/stripe.server";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import {
+  enqueueTransactionalEmail,
+  type EnqueueTransactionalEmailInput,
+} from "@/lib/email-enqueue.server";
 import { notifyWebhookFailure } from "@/lib/webhook-alerts.server";
 
 /**
@@ -172,39 +176,28 @@ export function ownershipOf(
 }
 
 /**
- * The internal send route authenticates with the service-role key as a
- * bearer token. The queue forwards the idempotency key
- * to Resend. License delivery requests a Stripe retry if enqueueing fails.
+ * Enqueue a non-critical lifecycle email (cancellation/expiration) in-process.
+ * Errors are logged without failing the webhook, because the license row update
+ * has already landed. License delivery uses `enqueueTransactionalEmail`
+ * directly in `handleCheckoutCompleted` so failures return 500 for Stripe retry
+ * and suppressions raise an ops alert.
  */
-async function enqueueTransactionalEmail(args: {
-  templateName: string;
-  recipientEmail: string;
-  idempotencyKey: string;
-  templateData: Record<string, unknown>;
-  retryOnFailure?: boolean;
-}) {
-  const origin = process.env.PUBLIC_SITE_URL ?? "https://satus.sh";
-  const res = await fetch(`${origin}/api/internal/email/transactional/send`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${process.env.SUPABASE_SERVICE_ROLE_KEY}`,
-    },
-    body: JSON.stringify({
-      templateName: args.templateName,
-      recipientEmail: args.recipientEmail,
-      idempotencyKey: args.idempotencyKey,
-      templateData: args.templateData,
-    }),
-  }).catch(() => null);
-  if (res?.ok) return;
-
-  const message = `email enqueue failed for ${args.templateName} (${res?.status ?? "network error"})`;
-  if (args.retryOnFailure) throw new Error(message);
-  console.error("[payments-webhook]", message);
+async function enqueueLifecycleEmail(args: EnqueueTransactionalEmailInput) {
+  try {
+    const result = await enqueueTransactionalEmail(args);
+    if (!result.ok && result.status !== "suppressed") {
+      console.error("[payments-webhook] lifecycle email enqueue failed", args.templateName, result);
+    }
+  } catch (err) {
+    console.error("[payments-webhook] lifecycle email enqueue threw", args.templateName, err);
+  }
 }
 
-export async function handleCheckoutCompleted(session: Stripe.Checkout.Session, env: StripeEnv) {
+export async function handleCheckoutCompleted(
+  session: Stripe.Checkout.Session,
+  env: StripeEnv,
+  eventId?: string | null,
+) {
   if (session.mode !== "subscription") return;
 
   const subscriptionId: string | undefined =
@@ -287,18 +280,43 @@ export async function handleCheckoutCompleted(session: Stripe.Checkout.Session, 
   if (license.revoked_at) return;
 
   const licenseKey = license.license_key;
-  await enqueueTransactionalEmail({
+  const emailResult = await enqueueTransactionalEmail({
     templateName: "license-delivery",
     recipientEmail: email,
     idempotencyKey: `license-${subscriptionId}`,
-    retryOnFailure: true,
     templateData: {
       licenseKey,
       planLabel: planLabel(plan),
-      renewsOn: isoDateOnly(periodEnd),
+      renewsOn: isoDateOnly(periodEnd) ?? undefined,
       manageUrl: manageUrl(licenseKey),
     },
   });
+
+  if (emailResult.status === "suppressed") {
+    // Permanent suppression (bounce/complaint): do not throw 500 into a 3-day
+    // Stripe retry loop, because retries will hit the same suppression row.
+    // Alert ops so support can reach the buyer directly; never alter
+    // suppressed_emails rows here.
+    console.warn(
+      `[payments-webhook] license-delivery suppressed (${emailResult.suppressionReason}) for subscription ${subscriptionId} (${env})`,
+    );
+    await notifyWebhookFailure({
+      eventId: `${eventId ?? subscriptionId}:license-email-suppressed`,
+      eventType: "checkout.session.completed:license-email-suppressed",
+      environment: env,
+      error: new Error(
+        `License delivery email was suppressed (${emailResult.suppressionReason}) for subscription ${subscriptionId} (session ${session.id}). License row exists in public.licenses; support must deliver the key manually.`,
+      ),
+    });
+    return;
+  }
+
+  if (!emailResult.ok) {
+    // Propagate so the webhook returns 500, Stripe retries, and
+    // notifyWebhookFailure alerts ops. Retries reuse the stored license
+    // key and the same email idempotency key.
+    throw new Error(`license-delivery email enqueue failed: ${emailResult.error}`);
+  }
 }
 
 async function handleSubscriptionUpdated(subscription: SubscriptionPayload, env: StripeEnv) {
@@ -365,13 +383,13 @@ async function handleSubscriptionUpdated(subscription: SubscriptionPayload, env:
   }
 
   if (existing?.email && cancelAtPeriodEnd && !existing.cancel_at_period_end) {
-    await enqueueTransactionalEmail({
+    await enqueueLifecycleEmail({
       templateName: "subscription-canceled",
       recipientEmail: existing.email as string,
       idempotencyKey: `cancel-${subscription.id}`,
       templateData: {
         planLabel: planLabel(plan),
-        accessEndsOn: isoDateOnly(periodEnd),
+        accessEndsOn: isoDateOnly(periodEnd) ?? undefined,
         manageUrl: existing.license_key ? manageUrl(existing.license_key as string) : undefined,
       },
     });
@@ -416,7 +434,7 @@ async function handleSubscriptionDeleted(subscription: Stripe.Subscription, env:
   const licenseKey = (existing.license_key as string | null) ?? null;
 
   if (scheduledCancel) {
-    await enqueueTransactionalEmail({
+    await enqueueLifecycleEmail({
       templateName: "subscription-expired",
       recipientEmail: existing.email as string,
       idempotencyKey: `expired-${subscription.id}`,
@@ -427,7 +445,7 @@ async function handleSubscriptionDeleted(subscription: Stripe.Subscription, env:
     });
   } else {
     // Immediate cancel: access ends today, not at a future period_end.
-    await enqueueTransactionalEmail({
+    await enqueueLifecycleEmail({
       templateName: "subscription-canceled",
       recipientEmail: existing.email as string,
       idempotencyKey: `cancel-immediate-${subscription.id}`,
@@ -557,7 +575,7 @@ async function handleChargeRefunded(charge: ChargePayload, env: StripeEnv) {
   }
 
   if (existing.email) {
-    await enqueueTransactionalEmail({
+    await enqueueLifecycleEmail({
       templateName: "subscription-expired",
       recipientEmail: existing.email as string,
       idempotencyKey: `refunded-${subscriptionId}`,
@@ -621,7 +639,7 @@ export const Route = createFileRoute("/api/public/payments/webhook")({
         try {
           switch (event.type) {
             case "checkout.session.completed":
-              await handleCheckoutCompleted(event.data.object, env);
+              await handleCheckoutCompleted(event.data.object, env, event.id);
               break;
             case "customer.subscription.updated":
               await handleSubscriptionUpdated(event.data.object, env);
