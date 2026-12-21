@@ -18,12 +18,18 @@
  *
  * Anything Postgres rejects is shown honestly — that's the point.
  */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { track } from "@vercel/analytics";
 
 import { PageShell } from "@/components/site/chrome";
 import { Prose, Section, type SectionMeta } from "@/components/site/primitives";
+import {
+  buildDemoCliCommand,
+  DEMO_MAX_TABLES,
+  DEMO_ROWS_PER_TABLE,
+  type DemoProfile,
+} from "@/lib/demo-cli";
 
 const SITE_URL = "https://satus.sh";
 
@@ -74,10 +80,10 @@ create table order_items (
   unit_price_usd numeric(8,2) not null
 );`;
 
-const ROWS_PER_TABLE = 5;
-const MAX_TABLES = 6;
+const ROWS_PER_TABLE = DEMO_ROWS_PER_TABLE;
+const MAX_TABLES = DEMO_MAX_TABLES;
 
-type Profile = "saas" | "ecommerce" | "b2b";
+type Profile = DemoProfile;
 
 /* ---------------- introspection shapes ---------------- */
 
@@ -263,12 +269,15 @@ function DemoPage() {
   const [runMeta, setRunMeta] = useState<{
     order: string[];
     broken: BrokenEdge[];
+    profile: Profile;
+    rows: number;
   } | null>(null);
   const running = useRef(false);
 
   async function run() {
     if (running.current) return;
     running.current = true;
+    const activeProfile = profile;
     setError(null);
     setResults([]);
     setRunMeta(null);
@@ -388,7 +397,12 @@ function DemoPage() {
             `Make one FK column on the cycle nullable (the CLI gives the same guidance).`,
         );
       }
-      setRunMeta({ order: sort.order.map((t) => t.name), broken: sort.brokenEdges });
+      setRunMeta({
+        order: sort.order.map((t) => t.name),
+        broken: sort.brokenEdges,
+        profile: activeProfile,
+        rows: ROWS_PER_TABLE,
+      });
 
       // Columns the model fills: not FK, not defaulted, not generated, not
       // identity. Identity columns are left to the sequence — GENERATED
@@ -420,7 +434,11 @@ function DemoPage() {
         const res = await fetch("/api/public/demo/generate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ profile, rows: ROWS_PER_TABLE, tables: requestTables }),
+          body: JSON.stringify({
+            profile: activeProfile,
+            rows: ROWS_PER_TABLE,
+            tables: requestTables,
+          }),
         });
         if (res.status === 429) {
           throw new Error(
@@ -559,11 +577,11 @@ function DemoPage() {
 
       setResults(tableResults);
       setPhase("done");
-      track("demo_run", { profile, outcome: "done" });
+      track("demo_run", { profile: activeProfile, outcome: "done" });
     } catch (e) {
       setError((e as Error).message);
       setPhase("error");
-      track("demo_run", { profile, outcome: "error" });
+      track("demo_run", { profile: activeProfile, outcome: "error" });
     } finally {
       running.current = false;
     }
@@ -583,7 +601,11 @@ function DemoPage() {
             This page runs <em>real Postgres</em> (compiled to WASM) in your browser. Your DDL never
             leaves the tab — only column names and types are sent to our server for the one model
             call, on our API bill. Capped at {ROWS_PER_TABLE} rows across {MAX_TABLES} tables; the{" "}
-            <Link to="/quickstart" className="link-underline">
+            <Link
+              to="/quickstart"
+              onClick={() => track("demo_install_click", { target: "quickstart", profile })}
+              className="link-underline"
+            >
               CLI
             </Link>{" "}
             has no such caps and runs against your own database with your own key.
@@ -644,20 +666,75 @@ function DemoPage() {
         ) : (
           <div className="max-w-[900px]">
             {runMeta && (
-              <p className="font-mono text-[12.5px] text-[var(--mute)]">
-                order&nbsp;·&nbsp;{runMeta.order.join(" → ")}
-                {runMeta.broken.length > 0 && (
-                  <>
-                    <br />
-                    cycles&nbsp;·&nbsp;
-                    {runMeta.broken
-                      .map(
-                        (b) => `${b.table}.${b.column} → ${b.refTable} (deferred + back-patched)`,
-                      )
-                      .join(", ")}
-                  </>
-                )}
-              </p>
+              <>
+                <p className="font-mono text-[12.5px] text-[var(--mute)]">
+                  order&nbsp;·&nbsp;{runMeta.order.join(" → ")}
+                  {runMeta.broken.length > 0 && (
+                    <>
+                      <br />
+                      cycles&nbsp;·&nbsp;
+                      {runMeta.broken
+                        .map(
+                          (b) => `${b.table}.${b.column} → ${b.refTable} (deferred + back-patched)`,
+                        )
+                        .join(", ")}
+                    </>
+                  )}
+                </p>
+
+                <div className="mt-6 max-w-[760px] border-y border-[var(--hairline)] py-5">
+                  <div className="font-mono text-[10px] uppercase tracking-[0.22em] text-[var(--mute)]">
+                    run this on your own schema
+                  </div>
+                  <div className="mt-3">
+                    <CopyCommand
+                      command={buildDemoCliCommand({
+                        profile: runMeta.profile,
+                        rows: runMeta.rows,
+                      })}
+                      onCopy={() =>
+                        track("install_copy", {
+                          source: "demo",
+                          profile: runMeta.profile,
+                        })
+                      }
+                    />
+                  </div>
+                  <p className="mt-3 font-mono text-[12px] leading-[1.6] text-[var(--mute)]">
+                    Reads <code>DATABASE_URL</code> and your provider key (
+                    <code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>, or{" "}
+                    <code>XAI_API_KEY</code>).{" "}
+                    <Link
+                      to="/quickstart"
+                      onClick={() =>
+                        track("demo_install_click", {
+                          target: "quickstart",
+                          profile: runMeta.profile,
+                        })
+                      }
+                      className="link-underline text-[var(--ink)]"
+                    >
+                      read the quickstart →
+                    </Link>
+                  </p>
+                  <p className="mt-2 max-w-[62ch] text-[14px] leading-[1.6] text-[var(--ink)]/80">
+                    The free CLI is capped at 25 rows per table across 5 tables.{" "}
+                    <Link
+                      to="/pricing"
+                      onClick={() =>
+                        track("demo_install_click", {
+                          target: "pricing",
+                          profile: runMeta.profile,
+                        })
+                      }
+                      className="link-underline text-[var(--ink)]"
+                    >
+                      Pro ($19/month or $190/year)
+                    </Link>{" "}
+                    lifts the row and table caps.
+                  </p>
+                </div>
+              </>
             )}
             {results.map((t) => (
               <div key={t.name} className="mt-8">
@@ -724,12 +801,68 @@ function DemoPage() {
             free tier needs no signup.
           </p>
         </Prose>
-        <div className="mt-6">
-          <Link to="/quickstart" className="link-underline font-mono text-[13px]">
+        <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2">
+          <Link
+            to="/quickstart"
+            onClick={() => track("demo_install_click", { target: "quickstart", profile })}
+            className="link-underline font-mono text-[13px]"
+          >
             read the quickstart →
+          </Link>
+          <Link
+            to="/pricing"
+            onClick={() => track("demo_install_click", { target: "pricing", profile })}
+            className="link-underline font-mono text-[13px] text-[var(--mute)] hover:text-[var(--ink)]"
+          >
+            see pricing →
           </Link>
         </div>
       </Section>
     </PageShell>
+  );
+}
+
+function CopyCommand({ command, onCopy }: { command: string; onCopy?: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setCopied(false);
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, [command]);
+
+  function handleCopy() {
+    navigator.clipboard?.writeText(command).catch(() => {});
+    setCopied(true);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setCopied(false), 1400);
+    onCopy?.();
+  }
+
+  return (
+    <div className="relative flex items-stretch overflow-hidden border border-[var(--ink)] bg-[var(--paper)]">
+      <div
+        aria-hidden="true"
+        className="grid w-9 shrink-0 place-items-center border-r border-[var(--ink)] font-mono text-[12px] text-[var(--mute)]"
+      >
+        $
+      </div>
+      <code
+        tabIndex={0}
+        className="flex flex-1 items-center overflow-x-auto whitespace-nowrap px-3 py-2.5 font-mono text-[13px] text-[var(--ink)]"
+      >
+        {command}
+      </code>
+      <button
+        type="button"
+        onClick={handleCopy}
+        className="shrink-0 border-l border-[var(--ink)] px-4 font-mono text-[11px] uppercase tracking-[0.18em] text-[var(--mute)] transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)]"
+        aria-label="Copy CLI command"
+      >
+        {copied ? "copied" : "copy"}
+      </button>
+    </div>
   );
 }
