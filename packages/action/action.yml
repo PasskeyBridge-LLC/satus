@@ -157,7 +157,7 @@ runs:
         # ubuntu-latest runners; if it isn't, degrade gracefully.
         if command -v jq >/dev/null 2>&1 && [ -s .satus/last-run.json ]; then
           echo "run-id=$(jq -r '.run_id // empty' .satus/last-run.json)"                >> "$GITHUB_OUTPUT"
-          echo "tables-seeded=$(jq -r '(.tables // []) | length' .satus/last-run.json)" >> "$GITHUB_OUTPUT"
+          echo "tables-seeded=$(jq -r 'if (.status == "dry_run" or .status == "dry_run_invalid") then 0 else ((.tables // []) | length) end' .satus/last-run.json)" >> "$GITHUB_OUTPUT"
           echo "rows-inserted=$(jq -r '.total_rows // 0' .satus/last-run.json)"         >> "$GITHUB_OUTPUT"
           echo "tokens-in=$(jq -r '.input_tokens // 0' .satus/last-run.json)"           >> "$GITHUB_OUTPUT"
           echo "tokens-out=$(jq -r '.output_tokens // 0' .satus/last-run.json)"         >> "$GITHUB_OUTPUT"
