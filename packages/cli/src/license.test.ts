@@ -11,7 +11,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LICENSE_CACHE_TTL_MS } from "./config.js";
+import { Command } from "commander";
+import { registerActivate } from "./commands/activate.js";
+import { LICENSE_CACHE_TTL_MS, LICENSE_VERIFY_PATH, SATUS_API_BASE } from "./config.js";
 import { currentLicense, verifyLicense, type LicenseResult } from "./license.js";
 
 const DAY = LICENSE_CACHE_TTL_MS;
@@ -30,6 +32,7 @@ beforeEach(async () => {
 afterEach(async () => {
   process.env.HOME = realHome;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   await rm(home, { recursive: true, force: true });
 });
 
@@ -156,4 +159,21 @@ describe("verifyLicense", () => {
     expect(result.valid).toBe(false);
     await expect(readFile(join(home, ".satus", "license-cache.json"), "utf8")).rejects.toThrow();
   });
+});
+
+it("activates a sandbox key through the CLI and honors the cached Pro plan", async () => {
+  const key = "satus_test_" + "ab".repeat(16);
+  stubFetch(() => jsonResponse({ valid: true, plan: "pro" }));
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const program = new Command();
+  registerActivate(program);
+
+  await program.parseAsync(["activate", key], { from: "user" });
+
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(
+    SATUS_API_BASE + LICENSE_VERIFY_PATH,
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ key }) }),
+  );
+  expect(log).toHaveBeenCalledWith(expect.stringContaining("Plan: pro"));
+  expect((await currentLicense()).license).toMatchObject({ key, valid: true, plan: "pro" });
 });
