@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { Route } from "./process";
+import { Route as SendRoute } from "../transactional/send";
 
 // We want to test that missing auth header returns 401
 // And invalid auth header returns 403
@@ -7,11 +8,22 @@ import { Route } from "./process";
 // To bypass the queue logic we use a mock for createEmailQueueClient in actual test,
 // but for these auth tests we just want to see it fail early or pass auth and throw on createEmailQueueClient.
 
-vi.mock("@supabase/supabase-js", () => ({
-  createClient: () => {
+const { createClient, supabaseAdmin } = vi.hoisted(() => ({
+  createClient: vi.fn((): unknown => {
     throw new Error("Auth passed, stopping execution");
-  },
+  }),
+  supabaseAdmin: { from: vi.fn(), rpc: vi.fn() },
 }));
+vi.mock("@supabase/supabase-js", () => ({ createClient }));
+vi.mock("@/integrations/supabase/client.server", () => ({ supabaseAdmin }));
+
+afterEach(() => {
+  createClient.mockReset();
+  supabaseAdmin.from.mockReset();
+  supabaseAdmin.rpc.mockReset();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
 
 type RouteHandler = (ctx: {
   request: Request;
@@ -110,5 +122,185 @@ describe("process-email-queue endpoint", () => {
     await expect(handler({ request, params: {} })).rejects.toThrow(
       "Auth passed, stopping execution",
     );
+  });
+
+  it.each([
+    { scenario: "delivers an unrevoked license", keyMode: "test", environment: "sandbox" },
+    { scenario: "skips a license revoked after enqueue", keyMode: "live", environment: "live" },
+    { scenario: "retries a failed license lookup", keyMode: "test", environment: "sandbox" },
+    {
+      scenario: "delivers a license with a custom idempotency key",
+      keyMode: "live",
+      environment: "live",
+    },
+  ])("$scenario", async ({ scenario, keyMode, environment }) => {
+    const serviceKey = "fixture-service-role";
+    const licenseKey = `satus_${keyMode}_${"ab".repeat(16)}`;
+    const customIdempotencyKey = scenario === "delivers a license with a custom idempotency key";
+    const idempotencyKey = customIdempotencyKey ? "manual-send-fixture" : "license-sub_fixture";
+    vi.stubEnv("RESEND_API_KEY", "fixture-resend-key");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", serviceKey);
+    vi.stubEnv("VITE_SUPABASE_URL", "http://localhost:54321");
+    vi.stubEnv("PUBLIC_SITE_URL", "http://localhost");
+
+    type QueuePayload = {
+      html: string;
+      text: string;
+      message_id: string;
+      idempotency_key: string;
+    };
+    const queue: QueuePayload[] = [];
+    const insert = vi.fn(() => Promise.resolve({ error: null }));
+    const license = { license_key: licenseKey, revoked_at: null as string | null };
+    const lookupLicense = vi.fn(
+      (): Promise<{
+        data: typeof license | null;
+        error: { message: string } | null;
+      }> => Promise.resolve({ data: license, error: null }),
+    );
+    const licenseFilter = vi.fn();
+    const lookupCandidates = vi.fn(() =>
+      Promise.resolve({
+        data: [
+          { ...license, license_key: "fixture-with-same-suffix-abab", revoked_at: "fixture" },
+          license,
+        ],
+        error: null,
+      }),
+    );
+    const rpc = vi.fn((name: string, args: { queue_name: string; payload?: QueuePayload }) => {
+      if (name === "enqueue_email" && args.payload) queue.push(args.payload);
+      if (name === "delete_email") queue.shift();
+      return Promise.resolve({
+        data:
+          name === "read_email_batch" && args.queue_name === "transactional_emails"
+            ? queue.map((message) => ({ msg_id: 1, message }))
+            : [],
+        error: null,
+      });
+    });
+    const from = (table: string) => {
+      if (table === "licenses") {
+        const query = {
+          select: () => query,
+          eq: licenseFilter,
+          like: lookupCandidates,
+          single: lookupLicense,
+        };
+        licenseFilter.mockReturnValue(query);
+        return query;
+      }
+
+      const noRows = { data: null, error: null };
+      const chain = {
+        select: () => chain,
+        eq: () => chain,
+        in: () => chain,
+        single: () => Promise.resolve(noRows),
+        maybeSingle: () =>
+          Promise.resolve(
+            table === "email_unsubscribe_tokens"
+              ? { data: { token: "fixture-unsubscribe-token", used_at: null }, error: null }
+              : noRows,
+          ),
+        then: (resolve: (result: typeof noRows) => void) => resolve(noRows),
+        insert,
+      };
+      return chain;
+    };
+    createClient.mockReturnValue({ from, rpc });
+    supabaseAdmin.from.mockImplementation(from);
+    supabaseAdmin.rpc.mockImplementation(rpc);
+    const resend = vi.fn((url: string, _init: RequestInit) => {
+      if (url !== "https://api.resend.com/emails") throw new Error("Unexpected fetch");
+      return Promise.resolve(Response.json({ id: "fixture-email-id" }));
+    });
+    vi.stubGlobal("fetch", resend);
+
+    const send = (
+      SendRoute as unknown as { options: { server: { handlers: { POST: RouteHandler } } } }
+    ).options.server.handlers.POST;
+    const headers = { Authorization: `Bearer ${serviceKey}`, "Content-Type": "application/json" };
+    const queued = await send({
+      request: new Request("http://localhost/api/internal/email/transactional/send", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          templateName: "license-delivery",
+          recipientEmail: "buyer@example.test",
+          idempotencyKey,
+          templateData: { licenseKey, planLabel: "Pro · monthly" },
+        }),
+      }),
+      params: {},
+    });
+    expect(await queued.json()).toEqual({ success: true, queued: true });
+    expect(queue).toHaveLength(1);
+    const [payload] = queue;
+    expect(payload.html).toContain(licenseKey);
+    expect(payload.text).toContain(`satus activate ${licenseKey}`);
+    expect(payload.idempotency_key).toBe(idempotencyKey);
+
+    expect(lookupLicense).not.toHaveBeenCalled();
+    const dispatch = async () => {
+      const result = await handlers().POST!({
+        request: new Request("http://localhost/api/internal/email/queue/process", {
+          method: "POST",
+          headers,
+        }),
+        params: {},
+      });
+      if (customIdempotencyKey) {
+        expect(lookupCandidates).toHaveBeenCalledWith("license_key", "%abab");
+      } else {
+        expect(licenseFilter).toHaveBeenCalledWith("stripe_subscription_id", "sub_fixture");
+      }
+      expect(licenseFilter).toHaveBeenCalledWith("environment", environment);
+      return result.json();
+    };
+
+    if (scenario === "skips a license revoked after enqueue") {
+      license.revoked_at = "2026-12-21T12:00:00.000Z";
+      expect(await dispatch()).toEqual({ processed: 0 });
+      expect(resend).not.toHaveBeenCalled();
+      expect(insert).toHaveBeenCalledWith({
+        message_id: payload.message_id,
+        template_name: "license-delivery",
+        recipient_email: "buyer@example.test",
+        status: "suppressed",
+        error_message: "License revoked before dispatch",
+      });
+      expect(queue).toHaveLength(0);
+      return;
+    }
+
+    if (scenario === "retries a failed license lookup") {
+      lookupLicense.mockResolvedValueOnce({ data: null, error: { message: "403 fixture" } });
+      expect(await dispatch()).toEqual({ processed: 0 });
+      expect(resend).not.toHaveBeenCalled();
+      expect(insert).toHaveBeenCalledWith({
+        message_id: payload.message_id,
+        template_name: "license-delivery",
+        recipient_email: "buyer@example.test",
+        status: "failed",
+        error_message: "Could not read the queued license",
+      });
+      expect(rpc).not.toHaveBeenCalledWith("delete_email", expect.anything());
+      expect(rpc).not.toHaveBeenCalledWith("move_to_dlq", expect.anything());
+      expect(queue).toHaveLength(1);
+    }
+
+    expect(await dispatch()).toEqual({ processed: 1 });
+    expect(resend).toHaveBeenCalledOnce();
+    const [, request] = resend.mock.calls[0];
+    expect(request.headers).toMatchObject({ "Idempotency-Key": idempotencyKey });
+    expect(JSON.parse(String(request.body))).toMatchObject({
+      to: ["buyer@example.test"],
+      subject: "Your satus.sh license key",
+      html: payload.html,
+      text: payload.text,
+    });
+    expect(insert).toHaveBeenCalledWith(expect.objectContaining({ status: "sent" }));
+    expect(queue).toHaveLength(0);
   });
 });

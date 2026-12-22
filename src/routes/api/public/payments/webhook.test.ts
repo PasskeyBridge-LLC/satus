@@ -21,6 +21,7 @@
  * what happened but what did not.
  */
 
+import Stripe from "stripe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -56,7 +57,6 @@ const alertCalls: WebhookFailureArgs[] = [];
 let invoicePaymentsResult: Array<{ invoice: unknown }> = [];
 let invoiceRetrieveResult: unknown = null;
 let subscriptionRetrieveResult: unknown = null;
-let existingLicenseRow: { license_key: string } | null = null;
 let emailEnqueueImpl: (
   args: EnqueueTransactionalEmailInput,
 ) => Promise<EnqueueTransactionalEmailResult> = async () => ({
@@ -86,17 +86,39 @@ const stripeStub = {
   },
 };
 
-/** Records every table touched and every upsert. */
+type LicenseRow = Record<string, unknown>;
+const licenses = new Map<string, LicenseRow>();
+
+/** Models the unique subscription id and records writes and email requests. */
 const dbStub = {
   from: (table: string) => {
     calls.push({ op: "db.from", arg: table });
+    const filters: Array<[string, string]> = [];
+    let pendingUpdate: LicenseRow | undefined;
+    const matching = () =>
+      [...licenses.values()].find((row) => filters.every(([field, value]) => row[field] === value));
     const chain = {
       select: () => chain,
-      eq: () => chain,
-      maybeSingle: () => Promise.resolve({ data: existingLicenseRow, error: null }),
-      upsert: (row: unknown) => {
+      eq: (field: string, value: string) => {
+        filters.push([field, value]);
+        return chain;
+      },
+      maybeSingle: () => Promise.resolve({ data: matching() ?? null }),
+      single: () => Promise.resolve({ data: matching() ?? null }),
+      upsert: (row: LicenseRow, options?: { ignoreDuplicates?: boolean }) => {
         calls.push({ op: "db.upsert", arg: row });
+        const id = String(row.stripe_subscription_id);
+        if (!options?.ignoreDuplicates || !licenses.has(id)) licenses.set(id, { ...row });
         return Promise.resolve({ error: null });
+      },
+      update: (values: LicenseRow) => {
+        pendingUpdate = values;
+        return chain;
+      },
+      then: (resolve: (result: { error: null }) => void) => {
+        const row = matching();
+        if (row && pendingUpdate) Object.assign(row, pendingUpdate);
+        resolve({ error: null });
       },
     };
     return chain;
@@ -105,6 +127,7 @@ const dbStub = {
 
 const { handleCheckoutCompleted, ownershipOf, subscriptionIdFromCharge, Route } =
   await import("./webhook");
+const { Route: VerifyRoute } = await import("../license/verify");
 
 const realFetch = globalThis.fetch;
 
@@ -114,7 +137,7 @@ beforeEach(() => {
   invoicePaymentsResult = [];
   invoiceRetrieveResult = null;
   subscriptionRetrieveResult = null;
-  existingLicenseRow = null;
+  licenses.clear();
   emailEnqueueImpl = async () => ({
     ok: true,
     status: "queued",
@@ -130,6 +153,8 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = realFetch;
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 const ops = () => calls.map((c) => c.op);
@@ -157,7 +182,7 @@ function subscription(item: Record<string, unknown>, metadata: Record<string, st
     status: "active",
     cancel_at_period_end: false,
     metadata,
-    items: { data: [{ current_period_end: 1791843182, price: item }] },
+    items: { data: [{ current_period_end: 4070908800, price: item }] },
   } as never;
 }
 
@@ -262,8 +287,8 @@ describe("handleCheckoutCompleted", () => {
     expect(ops()).toEqual([
       "subscriptions.retrieve",
       "db.from",
-      "db.from",
       "db.upsert",
+      "db.from",
       "enqueueEmail",
     ]);
     expect(ops()).not.toContain("fetch");
@@ -282,6 +307,7 @@ describe("handleCheckoutCompleted", () => {
       templateName: "license-delivery",
       recipientEmail: "Buyer@Example.com",
       idempotencyKey: "license-sub_fixture",
+      templateData: { licenseKey: upsert.license_key },
     });
   });
 
@@ -300,15 +326,19 @@ describe("handleCheckoutCompleted", () => {
 
   it("reuses the existing license key and idempotency key on Stripe retry", async () => {
     subscriptionRetrieveResult = subscription(satusPrice, satusMetadata);
-    existingLicenseRow = { license_key: "satus_live_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" };
+    const existingLicense = {
+      stripe_subscription_id: "sub_fixture",
+      license_key: "satus_live_" + "a".repeat(32),
+      environment: "live",
+    };
+    licenses.set("sub_fixture", existingLicense);
 
     await handleCheckoutCompleted(session({ metadata: satusMetadata }), "live", "evt_retry");
 
-    const upsert = calls.find((c) => c.op === "db.upsert")!.arg as Record<string, unknown>;
-    expect(upsert.license_key).toBe("satus_live_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    expect(licenses.get("sub_fixture")).toEqual(existingLicense);
     const mail = calls.find((c) => c.op === "enqueueEmail")!.arg as EnqueueTransactionalEmailInput;
     expect(mail.idempotencyKey).toBe("license-sub_fixture");
-    expect(mail.templateData?.licenseKey).toBe("satus_live_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    expect(mail.templateData?.licenseKey).toBe(existingLicense.license_key);
   });
 
   it("alerts ops without throwing when license-delivery is suppressed", async () => {
@@ -438,15 +468,126 @@ describe("subscriptionIdFromCharge", () => {
 
 type PostHandler = (ctx: { request: Request }) => Promise<Response>;
 
-function postHandler(): PostHandler {
-  const h = (Route as unknown as { options?: { server?: { handlers?: { POST?: PostHandler } } } })
-    .options?.server?.handlers?.POST;
+function postHandler(route: unknown = Route): PostHandler {
+  const h = (route as { options?: { server?: { handlers?: { POST?: PostHandler } } } }).options
+    ?.server?.handlers?.POST;
   if (!h) throw new Error("payments webhook POST handler is not registered");
   return h;
 }
 
 const WEBHOOK_URL = "https://satus.sh/api/public/payments/webhook";
 const FIXTURE_WEBHOOK_SECRET = "whsec_test_fixture_not_a_real_secret";
+
+function signedEvent(type: string, object: unknown) {
+  const payload = JSON.stringify({
+    id: "evt_fixture",
+    object: "event",
+    type,
+    livemode: false,
+    data: { object },
+  });
+  const signature = Stripe.webhooks.generateTestHeaderString({
+    payload,
+    secret: FIXTURE_WEBHOOK_SECRET,
+  });
+  return postHandler()({
+    request: new Request("http://localhost/api/public/payments/webhook?env=sandbox", {
+      method: "POST",
+      headers: { "stripe-signature": signature },
+      body: payload,
+    }),
+  });
+}
+
+async function verify(key: unknown) {
+  const res = await postHandler(VerifyRoute)({
+    request: new Request("http://localhost/api/public/license/verify", {
+      method: "POST",
+      body: JSON.stringify({ key }),
+    }),
+  });
+  expect(res.status).toBe(200);
+  return res.json();
+}
+
+describe("signed sandbox license fulfillment", () => {
+  beforeEach(() => {
+    vi.stubEnv("PAYMENTS_SANDBOX_WEBHOOK_SECRET", FIXTURE_WEBHOOK_SECRET);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    subscriptionRetrieveResult = subscription(satusPrice, satusMetadata);
+  });
+
+  it.each(["error result", "exception"])(
+    "retries delivery after an enqueue %s",
+    async (failure) => {
+      const checkout = session({ metadata: satusMetadata });
+      const enqueue = emailEnqueueImpl;
+      emailEnqueueImpl = async () => {
+        if (failure === "exception") throw new Error("Fixture enqueue exception");
+        return { ok: false, status: "error", error: "Failed to enqueue email" };
+      };
+      expect((await signedEvent("checkout.session.completed", checkout)).status).toBe(500);
+      const key = licenses.get("sub_fixture")?.license_key;
+      expect(key).toMatch(/^satus_test_[a-f0-9]{32}$/);
+
+      emailEnqueueImpl = enqueue;
+      expect((await signedEvent("checkout.session.completed", checkout)).status).toBe(200);
+      expect(licenses.size).toBe(1);
+      expect(licenses.get("sub_fixture")?.license_key).toBe(key);
+      expect(await verify(key)).toMatchObject({ valid: true, plan: "pro" });
+      const deliveries = calls.filter((call) => call.op === "enqueueEmail").map((call) => call.arg);
+      expect(deliveries).toHaveLength(2);
+      expect(deliveries[0]).toEqual(deliveries[1]);
+      expect(deliveries[1]).toMatchObject({
+        templateName: "license-delivery",
+        idempotencyKey: "license-sub_fixture",
+        templateData: { licenseKey: key },
+      });
+    },
+  );
+
+  it("uses one stored key across concurrent deliveries", async () => {
+    const checkout = session();
+    await Promise.all([
+      handleCheckoutCompleted(checkout, "sandbox"),
+      handleCheckoutCompleted(checkout, "sandbox"),
+    ]);
+    expect(licenses.size).toBe(1);
+    const key = licenses.get("sub_fixture")?.license_key;
+    const deliveries = calls.filter((call) => call.op === "enqueueEmail");
+    expect(deliveries).toHaveLength(2);
+    for (const { arg } of deliveries) {
+      expect(arg).toMatchObject({
+        idempotencyKey: "license-sub_fixture",
+        templateData: { licenseKey: key },
+      });
+    }
+  });
+
+  it.each([
+    ["customer.subscription.deleted", { id: "sub_fixture" }, "canceled"],
+    ["charge.refunded", { id: "ch_fixture", payment_intent: "pi_fixture" }, "refunded"],
+  ])(
+    "keeps a license revoked after %s and a checkout replay",
+    async (type, eventObject, status) => {
+      invoicePaymentsResult = [{ invoice: "in_fixture" }];
+      invoiceRetrieveResult = { parent: { subscription_details: { subscription: "sub_fixture" } } };
+      const checkout = session();
+      expect((await signedEvent("checkout.session.completed", checkout)).status).toBe(200);
+      const key = licenses.get("sub_fixture")?.license_key;
+      expect(await verify(key)).toMatchObject({ valid: true, plan: "pro" });
+
+      expect((await signedEvent(type, eventObject)).status).toBe(200);
+      expect(licenses.get("sub_fixture")).toMatchObject({ status, revoked_at: expect.any(String) });
+      expect(await verify(key)).toEqual({ valid: false, reason: "revoked" });
+
+      const mailRequests = calls.filter((call) => call.op === "enqueueEmail").length;
+      expect((await signedEvent("checkout.session.completed", checkout)).status).toBe(200);
+      expect(await verify(key)).toEqual({ valid: false, reason: "revoked" });
+      expect(calls.filter((call) => call.op === "enqueueEmail")).toHaveLength(mailRequests);
+    },
+  );
+});
 
 function unsignedRequest(): Request {
   return new Request(WEBHOOK_URL, { method: "POST" });
@@ -567,11 +708,6 @@ describe("POST license email failure and suppression responses", () => {
 });
 
 describe("signature failure log level", () => {
-  afterEach(() => {
-    vi.unstubAllEnvs();
-    vi.restoreAllMocks();
-  });
-
   it("logs a request with no signature at warn and returns a generic 400", async () => {
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});

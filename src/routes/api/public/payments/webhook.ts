@@ -19,9 +19,8 @@
  *                                        don't cancel the subscription)
  *
  * Idempotency: subscription rows key on `stripe_subscription_id` UNIQUE.
- * A repeated event upserts the same row, never duplicates. Refund
- * revocation is idempotent: repeat events rewrite the same status/
- * revoked_at and skip the email if already revoked.
+ * A repeated checkout reuses the stored key and preserves any revocation.
+ * Refund revocation skips the write and email when already revoked.
  */
 
 import type Stripe from "stripe";
@@ -249,23 +248,11 @@ export async function handleCheckoutCompleted(
   const plan = planOf(sub);
   const periodEnd = periodEndOf(sub);
 
-  const { data: existing, error: lookupError } = await supabaseAdmin
-    .from("licenses")
-    .select("license_key")
-    .eq("stripe_subscription_id", subscriptionId)
-    .maybeSingle();
-
-  if (lookupError) {
-    // Fail before generating a key so a transient read error cannot overwrite
-    // an already-issued license key on retry.
-    throw new Error(`license lookup failed: ${lookupError.message}`);
-  }
-
-  const licenseKey = existing?.license_key ?? generateLicenseKey(env);
-
+  // Insert once. Concurrent deliveries must use the winning key, and a
+  // checkout replay must leave later subscription changes and revocations intact.
   const { error } = await supabaseAdmin.from("licenses").upsert(
     {
-      license_key: licenseKey,
+      license_key: generateLicenseKey(env),
       email: email.toLowerCase(),
       stripe_customer_id: customerId,
       stripe_subscription_id: subscriptionId,
@@ -276,15 +263,23 @@ export async function handleCheckoutCompleted(
       cancel_at_period_end: sub.cancel_at_period_end ?? false,
       revoked_at: null,
     },
-    { onConflict: "stripe_subscription_id" },
+    { onConflict: "stripe_subscription_id", ignoreDuplicates: true },
   );
 
   if (error) {
-    // Idempotent on retry: the upsert keys on stripe_subscription_id and
-    // the existing-key lookup above reuses an already-issued key.
     throw new Error(`license upsert failed: ${error.message}`);
   }
 
+  const { data: license, error: lookupError } = await supabaseAdmin
+    .from("licenses")
+    .select("license_key, revoked_at")
+    .eq("stripe_subscription_id", subscriptionId)
+    .eq("environment", env)
+    .single();
+  if (lookupError || !license) throw new Error("Could not read the issued license");
+  if (license.revoked_at) return;
+
+  const licenseKey = license.license_key;
   const emailResult = await enqueueTransactionalEmail({
     templateName: "license-delivery",
     recipientEmail: email,
@@ -318,9 +313,8 @@ export async function handleCheckoutCompleted(
 
   if (!emailResult.ok) {
     // Propagate so the webhook returns 500, Stripe retries, and
-    // notifyWebhookFailure alerts ops. Retries are safe: the lookup above
-    // reuses existing.license_key, upsert keys on stripe_subscription_id,
-    // and enqueue uses idempotencyKey `license-${subscriptionId}`.
+    // notifyWebhookFailure alerts ops. Retries reuse the stored license
+    // key and the same email idempotency key.
     throw new Error(`license-delivery email enqueue failed: ${emailResult.error}`);
   }
 }

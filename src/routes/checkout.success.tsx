@@ -3,8 +3,8 @@
  *
  * Stripe substitutes `{CHECKOUT_SESSION_ID}` server-side, so this page
  * only needs to validate the search params and confirm success in copy.
- * License delivery (Resend) lands in a later pass; today we tell the
- * buyer that explicitly rather than imply a magic-link is on the way.
+ * The Stripe webhook issues the license and queues an email with the key
+ * for the address entered at checkout.
  */
 
 import { createFileRoute, Link } from "@tanstack/react-router";
