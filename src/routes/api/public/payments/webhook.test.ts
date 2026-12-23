@@ -306,7 +306,7 @@ describe("handleCheckoutCompleted", () => {
     expect(mail).toMatchObject({
       templateName: "license-delivery",
       recipientEmail: "Buyer@Example.com",
-      idempotencyKey: "license-sub_fixture",
+      idempotencyKey: "license-live-sub_fixture",
       templateData: { licenseKey: upsert.license_key },
     });
   });
@@ -337,8 +337,23 @@ describe("handleCheckoutCompleted", () => {
 
     expect(licenses.get("sub_fixture")).toEqual(existingLicense);
     const mail = calls.find((c) => c.op === "enqueueEmail")!.arg as EnqueueTransactionalEmailInput;
-    expect(mail.idempotencyKey).toBe("license-sub_fixture");
+    expect(mail.idempotencyKey).toBe("license-live-sub_fixture");
     expect(mail.templateData?.licenseKey).toBe(existingLicense.license_key);
+  });
+
+  it("returns cleanly without alerting ops when license-delivery was already queued", async () => {
+    subscriptionRetrieveResult = subscription(satusPrice, satusMetadata);
+    emailEnqueueImpl = async () => ({
+      ok: true,
+      status: "already_queued",
+      messageId: "msg_original",
+    });
+
+    await expect(
+      handleCheckoutCompleted(session({ metadata: satusMetadata }), "live", "evt_dup"),
+    ).resolves.toBeUndefined();
+
+    expect(alertCalls).toHaveLength(0);
   });
 
   it("alerts ops without throwing when license-delivery is suppressed", async () => {
@@ -540,7 +555,7 @@ describe("signed sandbox license fulfillment", () => {
       expect(deliveries[0]).toEqual(deliveries[1]);
       expect(deliveries[1]).toMatchObject({
         templateName: "license-delivery",
-        idempotencyKey: "license-sub_fixture",
+        idempotencyKey: "license-sandbox-sub_fixture",
         templateData: { licenseKey: key },
       });
     },
@@ -558,7 +573,7 @@ describe("signed sandbox license fulfillment", () => {
     expect(deliveries).toHaveLength(2);
     for (const { arg } of deliveries) {
       expect(arg).toMatchObject({
-        idempotencyKey: "license-sub_fixture",
+        idempotencyKey: "license-sandbox-sub_fixture",
         templateData: { licenseKey: key },
       });
     }

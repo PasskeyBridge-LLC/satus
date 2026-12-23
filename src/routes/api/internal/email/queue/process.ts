@@ -70,10 +70,12 @@ async function isQueuedLicenseRevoked(
 ): Promise<boolean> {
   // Existing jobs contain the checkout idempotency key and the rendered activation command.
   // Scope the lookup by subscription and environment so the license key stays out of the URL.
-  const subscriptionId =
+  const keyMatch =
     typeof payload.idempotency_key === "string"
-      ? /^license-(sub_\w+)$/.exec(payload.idempotency_key)?.[1]
-      : undefined;
+      ? /^license-(?:(live|sandbox)-)?(sub_\w+)$/.exec(payload.idempotency_key)
+      : null;
+  const keyEnv = keyMatch?.[1];
+  const subscriptionId = keyMatch?.[2];
   const activation =
     typeof payload.text === "string"
       ? /^satus activate (satus_(live|test)_[a-f0-9]{32})\r?$/m.exec(payload.text)
@@ -81,10 +83,14 @@ async function isQueuedLicenseRevoked(
   if (!activation) throw new Error("Queued license reference is missing or invalid");
 
   const [, queuedKey, keyMode] = activation;
+  const licenseEnv = keyMode === "live" ? "live" : "sandbox";
+  if (keyEnv && keyEnv !== licenseEnv) {
+    throw new Error("Queued license environment mismatch");
+  }
   const query = supabase
     .from("licenses")
     .select("license_key, revoked_at")
-    .eq("environment", keyMode === "live" ? "live" : "sandbox");
+    .eq("environment", licenseEnv);
 
   // The internal send route also accepts custom idempotency keys. Narrow those
   // lookups by the key's last four characters and match the complete key locally.
@@ -280,20 +286,50 @@ async function handleQueueProcess(request: Request) {
         continue;
       }
 
-      // Guard: skip if another worker already sent this message (VT expired race)
-      if (payload.message_id) {
-        const { data: alreadySent } = await supabase
-          .from("email_send_log")
-          .select("id")
-          .eq("message_id", payload.message_id)
-          .eq("status", "sent")
-          .maybeSingle();
+      const payloadMessageId =
+        typeof payload.message_id === "string" && payload.message_id ? payload.message_id : null;
+      const payloadIdempotencyKey =
+        typeof payload.idempotency_key === "string" && payload.idempotency_key
+          ? payload.idempotency_key
+          : null;
+
+      try {
+        // Guard: skip if another worker already sent this message or idempotency key
+        // (VT expired race or DLQ replay). Fail closed on lookup errors so we retry
+        // rather than double-sending.
+        let alreadySent: { id: unknown } | null = null;
+        if (payloadMessageId) {
+          const { data, error: alreadySentError } = await supabase
+            .from("email_send_log")
+            .select("id")
+            .eq("message_id", payloadMessageId)
+            .eq("status", "sent")
+            .maybeSingle();
+          if (alreadySentError) {
+            throw new Error("Could not verify prior message send status");
+          }
+          alreadySent = data;
+        }
+
+        if (!alreadySent && payloadIdempotencyKey && payloadIdempotencyKey !== payloadMessageId) {
+          const { data, error: alreadySentByKeyError } = await supabase
+            .from("email_send_log")
+            .select("id")
+            .eq("idempotency_key", payloadIdempotencyKey)
+            .eq("status", "sent")
+            .maybeSingle();
+          if (alreadySentByKeyError) {
+            throw new Error("Could not verify prior idempotency key send status");
+          }
+          alreadySent = data;
+        }
 
         if (alreadySent) {
           console.warn("Skipping duplicate send (already sent)", {
             queue,
             msg_id: msg.msg_id,
             message_id: payload.message_id,
+            idempotency_key: payloadIdempotencyKey,
           });
           const { error: dupDelError } = await supabase.rpc("delete_email", {
             queue_name: queue,
@@ -308,9 +344,7 @@ async function handleQueueProcess(request: Request) {
           }
           continue;
         }
-      }
 
-      try {
         // RFC 8058 one-click unsubscribe headers. Our /email/unsubscribe
         // route handles both GET (link) and POST (one-click).
         const siteUrl = process.env.PUBLIC_SITE_URL ?? "https://satus.sh";
@@ -334,7 +368,7 @@ async function handleQueueProcess(request: Request) {
             html: payload.html,
             text: payload.text,
             headers: unsubscribeHeaders,
-            idempotencyKey: payload.idempotency_key || payload.message_id,
+            idempotencyKey: payloadIdempotencyKey || payloadMessageId || undefined,
           });
         }
 
@@ -343,9 +377,18 @@ async function handleQueueProcess(request: Request) {
           template_name: payload.label || queue,
           recipient_email: payload.to,
           status: revoked ? "suppressed" : "sent",
+          ...(!revoked && payloadIdempotencyKey ? { idempotency_key: payloadIdempotencyKey } : {}),
           ...(revoked ? { error_message: "License revoked before dispatch" } : {}),
         });
         if (revoked && logError) throw new Error("Could not log revoked license delivery");
+        if (!revoked && logError && (logError as { code?: string }).code !== "23505") {
+          console.error("Failed to log sent email", {
+            queue,
+            msg_id: msg.msg_id,
+            message_id: payload.message_id,
+            error: logError,
+          });
+        }
 
         if (revoked) {
           console.warn("Skipping revoked license delivery", {
