@@ -43,6 +43,7 @@ export type Database = {
           created_at: string;
           error_message: string | null;
           id: string;
+          idempotency_key: string | null;
           message_id: string | null;
           metadata: Json | null;
           recipient_email: string;
@@ -53,6 +54,7 @@ export type Database = {
           created_at?: string;
           error_message?: string | null;
           id?: string;
+          idempotency_key?: string | null;
           message_id?: string | null;
           metadata?: Json | null;
           recipient_email: string;
@@ -63,6 +65,7 @@ export type Database = {
           created_at?: string;
           error_message?: string | null;
           id?: string;
+          idempotency_key?: string | null;
           message_id?: string | null;
           metadata?: Json | null;
           recipient_email?: string;
@@ -364,6 +367,21 @@ export type Database = {
       enqueue_email: {
         Args: { payload: Json; queue_name: string };
         Returns: number;
+      };
+      enqueue_email_with_intent: {
+        Args: {
+          p_idempotency_key?: string | null;
+          p_message_id: string;
+          p_recipient_email: string;
+          p_template_name: string;
+          payload: Json;
+          queue_name: string;
+        };
+        Returns: {
+          enqueued: boolean;
+          existing_message_id: string | null;
+          queue_msg_id: number | null;
+        }[];
       };
       move_to_dlq: {
         Args: {

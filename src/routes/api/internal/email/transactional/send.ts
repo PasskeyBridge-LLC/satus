@@ -64,6 +64,8 @@ export const Route = createFileRoute("/api/internal/email/transactional/send")({
         switch (result.status) {
           case "queued":
             return Response.json({ success: true, queued: true });
+          case "already_queued":
+            return Response.json({ success: true, queued: false, duplicate: true });
           case "suppressed":
             return Response.json({ success: false, reason: "email_suppressed" });
           case "invalid":

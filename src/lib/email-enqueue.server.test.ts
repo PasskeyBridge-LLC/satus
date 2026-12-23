@@ -13,6 +13,13 @@ vi.mock("@react-email/components", async (importOriginal) => {
 type DbCall = { op: string; table?: string; payload?: unknown };
 
 const dbCalls: DbCall[] = [];
+let existingIntentResult: {
+  data: Array<{ message_id: string | null; status: string }> | null;
+  error: unknown;
+} = {
+  data: [],
+  error: null,
+};
 let suppressedResult: { data: { id: string; reason: string } | null; error: unknown } = {
   data: null,
   error: null,
@@ -24,7 +31,17 @@ let tokenLookupResult: {
   data: { token: "tok_existing", used_at: null },
   error: null,
 };
-let rpcResult: { error: unknown } = { error: null };
+let rpcResult: {
+  data: Array<{
+    enqueued: boolean;
+    queue_msg_id: number | null;
+    existing_message_id: string | null;
+  }> | null;
+  error: unknown;
+} = {
+  data: [{ enqueued: true, queue_msg_id: 1, existing_message_id: null }],
+  error: null,
+};
 
 const dbStub = {
   from: (table: string) => {
@@ -37,6 +54,12 @@ const dbStub = {
             if (table === "email_unsubscribe_tokens") return tokenLookupResult;
             return { data: null, error: null };
           },
+          in: () => ({
+            limit: async () => {
+              if (table === "email_send_log") return existingIntentResult;
+              return { data: [], error: null };
+            },
+          }),
         }),
       }),
       insert: async (row: unknown) => {
@@ -83,9 +106,13 @@ const realFetch = globalThis.fetch;
 
 beforeEach(() => {
   dbCalls.length = 0;
+  existingIntentResult = { data: [], error: null };
   suppressedResult = { data: null, error: null };
   tokenLookupResult = { data: { token: "tok_existing", used_at: null }, error: null };
-  rpcResult = { error: null };
+  rpcResult = {
+    data: [{ enqueued: true, queue_msg_id: 1, existing_message_id: null }],
+    error: null,
+  };
   globalThis.fetch = vi.fn(() => {
     throw new Error("enqueueTransactionalEmail must not perform HTTP fetch");
   }) as unknown as typeof fetch;
@@ -113,15 +140,76 @@ describe("enqueueTransactionalEmail", () => {
     expect(result).toMatchObject({ ok: true, status: "queued" });
     expect(globalThis.fetch).not.toHaveBeenCalled();
 
-    const rpcCall = dbCalls.find((c) => c.op === "rpc:enqueue_email");
+    const rpcCall = dbCalls.find((c) => c.op === "rpc:enqueue_email_with_intent");
     expect(rpcCall?.payload).toMatchObject({
       queue_name: "transactional_emails",
+      p_template_name: "license-delivery",
+      p_recipient_email: "Buyer@Example.com",
+      p_idempotency_key: "license-sub_123",
       payload: {
         to: "Buyer@Example.com",
         label: "license-delivery",
         idempotency_key: "license-sub_123",
         unsubscribe_token: "tok_existing",
       },
+    });
+  });
+
+  it("short-circuits when a durable pending or sent intent already exists", async () => {
+    existingIntentResult = {
+      data: [{ message_id: "msg_existing", status: "sent" }],
+      error: null,
+    };
+
+    const result = await enqueueTransactionalEmail({
+      templateName: "license-delivery",
+      recipientEmail: "Buyer@Example.com",
+      idempotencyKey: "license-live-sub_123",
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      status: "already_queued",
+      messageId: "msg_existing",
+    });
+    expect(dbCalls.some((c) => c.op === "rpc:enqueue_email_with_intent")).toBe(false);
+    expect(dbCalls.some((c) => c.table === "suppressed_emails")).toBe(false);
+  });
+
+  it("fails closed when the durable intent lookup errors", async () => {
+    existingIntentResult = { data: null, error: { message: "db timeout" } };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const result = await enqueueTransactionalEmail({
+      templateName: "license-delivery",
+      recipientEmail: "Buyer@Example.com",
+      idempotencyKey: "license-live-sub_err",
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      status: "error",
+      error: "Failed to verify email delivery intent",
+    });
+    expect(dbCalls.some((c) => c.op === "rpc:enqueue_email_with_intent")).toBe(false);
+  });
+
+  it("returns already_queued when a concurrent caller wins enqueue_email_with_intent", async () => {
+    rpcResult = {
+      data: [{ enqueued: false, queue_msg_id: null, existing_message_id: "msg_winner" }],
+      error: null,
+    };
+
+    const result = await enqueueTransactionalEmail({
+      templateName: "license-delivery",
+      recipientEmail: "Buyer@Example.com",
+      idempotencyKey: "license-live-sub_race",
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      status: "already_queued",
+      messageId: "msg_winner",
     });
   });
 
@@ -140,7 +228,7 @@ describe("enqueueTransactionalEmail", () => {
       reason: "email_suppressed",
       suppressionReason: "bounce",
     });
-    expect(dbCalls.some((c) => c.op === "rpc:enqueue_email")).toBe(false);
+    expect(dbCalls.some((c) => c.op === "rpc:enqueue_email_with_intent")).toBe(false);
     expect(
       dbCalls.some(
         (c) =>
@@ -172,7 +260,7 @@ describe("enqueueTransactionalEmail", () => {
     });
 
     expect(result).toMatchObject({ ok: true, status: "queued" });
-    const rpcCall = dbCalls.find((c) => c.op === "rpc:enqueue_email");
+    const rpcCall = dbCalls.find((c) => c.op === "rpc:enqueue_email_with_intent");
     expect(rpcCall?.payload).toMatchObject({
       payload: { unsubscribe_token: null },
     });
@@ -193,11 +281,11 @@ describe("enqueueTransactionalEmail", () => {
       status: "error",
       error: "Failed to verify suppression status",
     });
-    expect(dbCalls.some((c) => c.op === "rpc:enqueue_email")).toBe(false);
+    expect(dbCalls.some((c) => c.op === "rpc:enqueue_email_with_intent")).toBe(false);
   });
 
-  it("returns error when enqueue_email RPC fails", async () => {
-    rpcResult = { error: { message: "pgmq unavailable" } };
+  it("returns error when enqueue_email_with_intent RPC fails", async () => {
+    rpcResult = { data: null, error: { message: "pgmq unavailable" } };
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     const result = await enqueueTransactionalEmail({
@@ -300,8 +388,33 @@ describe("/api/internal/email/transactional/send route", () => {
     expect(await res.json()).toEqual({ success: false, reason: "email_suppressed" });
   });
 
+  it("returns 200 duplicate when intent already exists", async () => {
+    existingIntentResult = {
+      data: [{ message_id: "msg_dup", status: "pending" }],
+      error: null,
+    };
+
+    const res = await sendPostHandler()({
+      request: new Request("https://satus.sh/api/internal/email/transactional/send", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${SERVICE_KEY}`,
+        },
+        body: JSON.stringify({
+          templateName: "license-delivery",
+          recipientEmail: "buyer@example.com",
+          idempotencyKey: "license-live-sub_dup",
+        }),
+      }),
+    });
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ success: true, queued: false, duplicate: true });
+  });
+
   it("returns 500 when enqueueing fails", async () => {
-    rpcResult = { error: { message: "queue down" } };
+    rpcResult = { data: null, error: { message: "queue down" } };
     vi.spyOn(console, "error").mockImplementation(() => {});
 
     const res = await sendPostHandler()({
