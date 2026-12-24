@@ -19,6 +19,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import crypto from "node:crypto";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { enqueueTransactionalEmail } from "@/lib/email-enqueue.server";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -68,6 +69,47 @@ function hashIp(ip: string | null): string | null {
   return crypto.createHash("sha256").update(ip).digest("hex").slice(0, 32);
 }
 
+/**
+ * Deterministic idempotency key for a (tier, email) waitlist confirmation.
+ * Uses a SHA-256 prefix of the normalized email so retries cannot double-send
+ * and raw addresses stay out of idempotency headers and logs.
+ */
+export function waitlistConfirmationIdempotencyKey(tier: "pro" | "team", email: string): string {
+  const emailHash = crypto
+    .createHash("sha256")
+    .update(email.trim().toLowerCase())
+    .digest("hex")
+    .slice(0, 32);
+  return `waitlist-${tier}-${emailHash}`;
+}
+
+async function enqueueWaitlistConfirmation(tier: "pro" | "team", email: string): Promise<void> {
+  try {
+    const result = await enqueueTransactionalEmail({
+      templateName: "waitlist-confirmation",
+      recipientEmail: email,
+      idempotencyKey: waitlistConfirmationIdempotencyKey(tier, email),
+      templateData: { tier },
+    });
+    if (!result.ok) {
+      if (result.status === "suppressed") {
+        console.log("[waitlist] confirmation email suppressed", {
+          tier,
+          reason: result.suppressionReason,
+        });
+      } else {
+        console.error("[waitlist] confirmation email enqueue failed", {
+          tier,
+          status: result.status,
+          error: result.error,
+        });
+      }
+    }
+  } catch (err) {
+    console.error("[waitlist] confirmation email enqueue threw", { tier, error: err });
+  }
+}
+
 export const Route = createFileRoute("/api/public/waitlist")({
   server: {
     handlers: {
@@ -109,19 +151,28 @@ export const Route = createFileRoute("/api/public/waitlist")({
         const ua = request.headers.get("user-agent")?.slice(0, 512) ?? null;
         const { email, tier, note, source } = parsed.data;
 
-        const { error } = await supabaseAdmin.from("waitlist_signups").insert({
-          email,
-          tier,
-          note: note ?? null,
-          source: source ?? null,
-          user_agent: ua,
-          ip_hash: ipHash,
-        });
+        const { data, error } = await supabaseAdmin
+          .from("waitlist_signups")
+          .insert({
+            email,
+            tier,
+            note: note ?? null,
+            source: source ?? null,
+            user_agent: ua,
+            ip_hash: ipHash,
+          })
+          .select("id");
 
         // Treat duplicate (email, tier) as success—same intent, idempotent.
         if (error && error.code !== "23505") {
           console.error("[waitlist] insert failed", error);
           return json(500, { error: "server_error" });
+        }
+
+        // Enqueue confirmation only when the insert created a new row.
+        const insertedId = !error && Array.isArray(data) ? data[0]?.id : undefined;
+        if (insertedId) {
+          await enqueueWaitlistConfirmation(tier, email);
         }
 
         return json(200, { ok: true, tier });

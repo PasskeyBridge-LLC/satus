@@ -38,9 +38,11 @@ export interface TemplateEntry {
 import { template as licenseDelivery } from "./license-delivery";
 import { template as subscriptionCanceled } from "./subscription-canceled";
 import { template as subscriptionExpired } from "./subscription-expired";
+import { template as waitlistConfirmation } from "./waitlist-confirmation";
 
 export const TEMPLATES: Record<string, TemplateEntry> = {
   "license-delivery": licenseDelivery,
   "subscription-canceled": subscriptionCanceled,
   "subscription-expired": subscriptionExpired,
+  "waitlist-confirmation": waitlistConfirmation,
 };
