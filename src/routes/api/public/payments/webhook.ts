@@ -283,7 +283,7 @@ export async function handleCheckoutCompleted(
   const emailResult = await enqueueTransactionalEmail({
     templateName: "license-delivery",
     recipientEmail: email,
-    idempotencyKey: `license-${subscriptionId}`,
+    idempotencyKey: `license-${env}-${subscriptionId}`,
     templateData: {
       licenseKey,
       planLabel: planLabel(plan),

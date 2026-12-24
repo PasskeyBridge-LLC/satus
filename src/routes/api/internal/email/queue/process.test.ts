@@ -126,6 +126,7 @@ describe("process-email-queue endpoint", () => {
 
   it.each([
     { scenario: "delivers an unrevoked license", keyMode: "test", environment: "sandbox" },
+    { scenario: "delivers an env-scoped idempotency key", keyMode: "live", environment: "live" },
     { scenario: "skips a license revoked after enqueue", keyMode: "live", environment: "live" },
     { scenario: "retries a failed license lookup", keyMode: "test", environment: "sandbox" },
     {
@@ -137,7 +138,11 @@ describe("process-email-queue endpoint", () => {
     const serviceKey = "fixture-service-role";
     const licenseKey = `satus_${keyMode}_${"ab".repeat(16)}`;
     const customIdempotencyKey = scenario === "delivers a license with a custom idempotency key";
-    const idempotencyKey = customIdempotencyKey ? "manual-send-fixture" : "license-sub_fixture";
+    const idempotencyKey = customIdempotencyKey
+      ? "manual-send-fixture"
+      : scenario === "delivers an env-scoped idempotency key"
+        ? `license-${environment}-sub_fixture`
+        : "license-sub_fixture";
     vi.stubEnv("RESEND_API_KEY", "fixture-resend-key");
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", serviceKey);
     vi.stubEnv("VITE_SUPABASE_URL", "http://localhost:54321");
@@ -169,7 +174,19 @@ describe("process-email-queue endpoint", () => {
       }),
     );
     const rpc = vi.fn((name: string, args: { queue_name: string; payload?: QueuePayload }) => {
-      if (name === "enqueue_email" && args.payload) queue.push(args.payload);
+      if (name === "enqueue_email_with_intent" && args.payload) {
+        queue.push(args.payload);
+        return Promise.resolve({
+          data: [
+            {
+              enqueued: true,
+              queue_msg_id: queue.length,
+              existing_message_id: args.payload.message_id,
+            },
+          ],
+          error: null,
+        });
+      }
       if (name === "delete_email") queue.shift();
       return Promise.resolve({
         data:
@@ -196,6 +213,7 @@ describe("process-email-queue endpoint", () => {
         select: () => chain,
         eq: () => chain,
         in: () => chain,
+        limit: () => Promise.resolve({ data: [], error: null }),
         single: () => Promise.resolve(noRows),
         maybeSingle: () =>
           Promise.resolve(
@@ -300,7 +318,450 @@ describe("process-email-queue endpoint", () => {
       html: payload.html,
       text: payload.text,
     });
-    expect(insert).toHaveBeenCalledWith(expect.objectContaining({ status: "sent" }));
+    expect(insert).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "sent", idempotency_key: idempotencyKey }),
+    );
     expect(queue).toHaveLength(0);
+  });
+
+  it("skips duplicate send on processor retry after delete_email failed", async () => {
+    const serviceKey = "fixture-service-role";
+    const licenseKey = `satus_live_${"cd".repeat(16)}`;
+    vi.stubEnv("RESEND_API_KEY", "fixture-resend-key");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", serviceKey);
+    vi.stubEnv("VITE_SUPABASE_URL", "http://localhost:54321");
+    vi.stubEnv("PUBLIC_SITE_URL", "http://localhost");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    type SendLogRow = {
+      id: string;
+      message_id?: string;
+      idempotency_key?: string;
+      status: string;
+    };
+    const sendLog: SendLogRow[] = [];
+    const queue = [
+      {
+        msg_id: 42,
+        message: {
+          message_id: "msg_retry_once",
+          idempotency_key: "license-live-sub_retry",
+          to: "buyer@example.test",
+          from: "satus <noreply@mail.satus.sh>",
+          subject: "Your satus.sh license key",
+          html: "<p>key</p>",
+          text: `satus activate ${licenseKey}`,
+          label: "license-delivery",
+          queued_at: new Date().toISOString(),
+        },
+      },
+    ];
+    let failFirstDelete = true;
+
+    const rpc = vi.fn((name: string, args: { queue_name: string; message_id?: number }) => {
+      if (name === "read_email_batch") {
+        return Promise.resolve({
+          data: args.queue_name === "transactional_emails" ? [...queue] : [],
+          error: null,
+        });
+      }
+      if (name === "delete_email") {
+        if (failFirstDelete) {
+          failFirstDelete = false;
+          return Promise.resolve({ data: false, error: { message: "transient delete failure" } });
+        }
+        const idx = queue.findIndex((m) => m.msg_id === args.message_id);
+        if (idx >= 0) queue.splice(idx, 1);
+        return Promise.resolve({ data: true, error: null });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    const from = (table: string) => {
+      if (table === "licenses") {
+        const query = {
+          select: () => query,
+          eq: () => query,
+          single: () =>
+            Promise.resolve({ data: { license_key: licenseKey, revoked_at: null }, error: null }),
+        };
+        return query;
+      }
+      const filters: Array<[string, unknown]> = [];
+      const chain = {
+        select: () => chain,
+        eq: (col: string, val: unknown) => {
+          filters.push([col, val]);
+          return chain;
+        },
+        in: () => chain,
+        single: () => Promise.resolve({ data: null, error: null }),
+        maybeSingle: () => {
+          if (table === "email_send_log") {
+            const match = sendLog.find((row) =>
+              filters.every(([col, val]) => (row as Record<string, unknown>)[col] === val),
+            );
+            return Promise.resolve({ data: match ?? null, error: null });
+          }
+          return Promise.resolve({ data: null, error: null });
+        },
+        insert: (row: Record<string, unknown>) => {
+          if (table === "email_send_log") {
+            sendLog.push({ id: `log_${sendLog.length + 1}`, ...(row as Omit<SendLogRow, "id">) });
+          }
+          return Promise.resolve({ error: null });
+        },
+        then: (resolve: (result: { data: unknown[]; error: null }) => void) =>
+          resolve({ data: [], error: null }),
+      };
+      return chain;
+    };
+
+    createClient.mockReturnValue({ from, rpc });
+    const resend = vi.fn(() => Promise.resolve(Response.json({ id: "re_once" })));
+    vi.stubGlobal("fetch", resend);
+
+    const headers = { Authorization: `Bearer ${serviceKey}` };
+    const first = await handlers().POST!({
+      request: new Request("http://localhost/api/internal/email/queue/process", {
+        method: "POST",
+        headers,
+      }),
+      params: {},
+    });
+    expect(await first.json()).toEqual({ processed: 1 });
+    expect(queue).toHaveLength(1);
+
+    const second = await handlers().POST!({
+      request: new Request("http://localhost/api/internal/email/queue/process", {
+        method: "POST",
+        headers,
+      }),
+      params: {},
+    });
+    expect(await second.json()).toEqual({ processed: 0 });
+    expect(resend).toHaveBeenCalledTimes(1);
+    expect(queue).toHaveLength(0);
+  });
+
+  it("skips a DLQ replay with a new message_id when the idempotency key was already sent", async () => {
+    const serviceKey = "fixture-service-role";
+    const licenseKey = `satus_live_${"ef".repeat(16)}`;
+    vi.stubEnv("RESEND_API_KEY", "fixture-resend-key");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", serviceKey);
+    vi.stubEnv("VITE_SUPABASE_URL", "http://localhost:54321");
+    vi.stubEnv("PUBLIC_SITE_URL", "http://localhost");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const sendLog = [
+      {
+        id: "log_original",
+        message_id: "msg_original",
+        idempotency_key: "license-live-sub_dlq",
+        status: "sent",
+      },
+    ];
+    const queue = [
+      {
+        msg_id: 99,
+        message: {
+          message_id: "msg_dlq_replayed_new_id",
+          idempotency_key: "license-live-sub_dlq",
+          to: "buyer@example.test",
+          from: "satus <noreply@mail.satus.sh>",
+          subject: "Your satus.sh license key",
+          html: "<p>key</p>",
+          text: `satus activate ${licenseKey}`,
+          label: "license-delivery",
+          queued_at: new Date().toISOString(),
+        },
+      },
+    ];
+
+    const rpc = vi.fn((name: string, args: { queue_name: string; message_id?: number }) => {
+      if (name === "read_email_batch") {
+        return Promise.resolve({
+          data: args.queue_name === "transactional_emails" ? [...queue] : [],
+          error: null,
+        });
+      }
+      if (name === "delete_email") {
+        const idx = queue.findIndex((m) => m.msg_id === args.message_id);
+        if (idx >= 0) queue.splice(idx, 1);
+        return Promise.resolve({ data: true, error: null });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    const from = (table: string) => {
+      const filters: Array<[string, unknown]> = [];
+      const chain = {
+        select: () => chain,
+        eq: (col: string, val: unknown) => {
+          filters.push([col, val]);
+          return chain;
+        },
+        in: () => chain,
+        single: () => Promise.resolve({ data: null, error: null }),
+        maybeSingle: () => {
+          if (table === "email_send_log") {
+            const match = sendLog.find((row) =>
+              filters.every(([col, val]) => (row as Record<string, unknown>)[col] === val),
+            );
+            return Promise.resolve({ data: match ?? null, error: null });
+          }
+          return Promise.resolve({ data: null, error: null });
+        },
+        insert: () => Promise.resolve({ error: null }),
+        then: (resolve: (result: { data: unknown[]; error: null }) => void) =>
+          resolve({ data: [], error: null }),
+      };
+      return chain;
+    };
+
+    createClient.mockReturnValue({ from, rpc });
+    const resend = vi.fn(() => Promise.resolve(Response.json({ id: "re_should_not_send" })));
+    vi.stubGlobal("fetch", resend);
+
+    const res = await handlers().POST!({
+      request: new Request("http://localhost/api/internal/email/queue/process", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${serviceKey}` },
+      }),
+      params: {},
+    });
+    expect(await res.json()).toEqual({ processed: 0 });
+    expect(resend).not.toHaveBeenCalled();
+    expect(queue).toHaveLength(0);
+  });
+
+  it("deletes an already-sent message even if writing email_send_log fails", async () => {
+    const serviceKey = "fixture-service-role";
+    const licenseKey = `satus_live_${"12".repeat(16)}`;
+    vi.stubEnv("RESEND_API_KEY", "fixture-resend-key");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", serviceKey);
+    vi.stubEnv("VITE_SUPABASE_URL", "http://localhost:54321");
+    vi.stubEnv("PUBLIC_SITE_URL", "http://localhost");
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const queue = [
+      {
+        msg_id: 77,
+        message: {
+          message_id: "msg_log_fail",
+          idempotency_key: "license-live-sub_log_fail",
+          to: "buyer@example.test",
+          from: "satus <noreply@mail.satus.sh>",
+          subject: "Your satus.sh license key",
+          html: "<p>key</p>",
+          text: `satus activate ${licenseKey}`,
+          label: "license-delivery",
+          queued_at: new Date().toISOString(),
+        },
+      },
+    ];
+
+    const rpc = vi.fn((name: string, args: { queue_name: string; message_id?: number }) => {
+      if (name === "read_email_batch") {
+        return Promise.resolve({
+          data: args.queue_name === "transactional_emails" ? [...queue] : [],
+          error: null,
+        });
+      }
+      if (name === "delete_email") {
+        const idx = queue.findIndex((m) => m.msg_id === args.message_id);
+        if (idx >= 0) queue.splice(idx, 1);
+        return Promise.resolve({ data: true, error: null });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    const from = (table: string) => {
+      if (table === "licenses") {
+        const query = {
+          select: () => query,
+          eq: () => query,
+          single: () =>
+            Promise.resolve({ data: { license_key: licenseKey, revoked_at: null }, error: null }),
+        };
+        return query;
+      }
+      const chain = {
+        select: () => chain,
+        eq: () => chain,
+        in: () => chain,
+        single: () => Promise.resolve({ data: null, error: null }),
+        maybeSingle: () => Promise.resolve({ data: null, error: null }),
+        insert: () => Promise.resolve({ error: { message: "transient log write error" } }),
+        then: (resolve: (result: { data: unknown[]; error: null }) => void) =>
+          resolve({ data: [], error: null }),
+      };
+      return chain;
+    };
+
+    createClient.mockReturnValue({ from, rpc });
+    const resend = vi.fn(() => Promise.resolve(Response.json({ id: "re_sent_log_failed" })));
+    vi.stubGlobal("fetch", resend);
+
+    const res = await handlers().POST!({
+      request: new Request("http://localhost/api/internal/email/queue/process", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${serviceKey}` },
+      }),
+      params: {},
+    });
+    expect(await res.json()).toEqual({ processed: 1 });
+    expect(resend).toHaveBeenCalledTimes(1);
+    expect(queue).toHaveLength(0);
+    expect(errorSpy).toHaveBeenCalledWith("Failed to log sent email", expect.anything());
+  });
+
+  it("fails closed without sending when checking prior sent status errors", async () => {
+    const serviceKey = "fixture-service-role";
+    const licenseKey = `satus_live_${"34".repeat(16)}`;
+    vi.stubEnv("RESEND_API_KEY", "fixture-resend-key");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", serviceKey);
+    vi.stubEnv("VITE_SUPABASE_URL", "http://localhost:54321");
+    vi.stubEnv("PUBLIC_SITE_URL", "http://localhost");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const queue = [
+      {
+        msg_id: 88,
+        message: {
+          message_id: "msg_check_err",
+          idempotency_key: "license-live-sub_check_err",
+          to: "buyer@example.test",
+          from: "satus <noreply@mail.satus.sh>",
+          subject: "Your satus.sh license key",
+          html: "<p>key</p>",
+          text: `satus activate ${licenseKey}`,
+          label: "license-delivery",
+          queued_at: new Date().toISOString(),
+        },
+      },
+    ];
+    const insert = vi.fn(() => Promise.resolve({ error: null }));
+
+    const rpc = vi.fn((name: string, args: { queue_name: string }) => {
+      if (name === "read_email_batch") {
+        return Promise.resolve({
+          data: args.queue_name === "transactional_emails" ? [...queue] : [],
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    const from = (table: string) => {
+      const chain = {
+        select: () => chain,
+        eq: () => chain,
+        in: () => chain,
+        single: () => Promise.resolve({ data: null, error: null }),
+        maybeSingle: () =>
+          table === "email_send_log"
+            ? Promise.resolve({ data: null, error: { message: "read timeout" } })
+            : Promise.resolve({ data: null, error: null }),
+        insert,
+        then: (resolve: (result: { data: unknown[]; error: null }) => void) =>
+          resolve({ data: [], error: null }),
+      };
+      return chain;
+    };
+
+    createClient.mockReturnValue({ from, rpc });
+    const resend = vi.fn(() => Promise.resolve(Response.json({ id: "re_never" })));
+    vi.stubGlobal("fetch", resend);
+
+    const res = await handlers().POST!({
+      request: new Request("http://localhost/api/internal/email/queue/process", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${serviceKey}` },
+      }),
+      params: {},
+    });
+    expect(await res.json()).toEqual({ processed: 0 });
+    expect(resend).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalledWith("delete_email", expect.anything());
+    expect(insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: "failed",
+        error_message: "Could not verify prior message send status",
+      }),
+    );
+  });
+
+  it("rejects a queued license-delivery whose idempotency key environment mismatches the key", async () => {
+    const serviceKey = "fixture-service-role";
+    const sandboxKey = `satus_test_${"56".repeat(16)}`;
+    vi.stubEnv("RESEND_API_KEY", "fixture-resend-key");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", serviceKey);
+    vi.stubEnv("VITE_SUPABASE_URL", "http://localhost:54321");
+    vi.stubEnv("PUBLIC_SITE_URL", "http://localhost");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const queue = [
+      {
+        msg_id: 91,
+        message: {
+          message_id: "msg_env_mismatch",
+          idempotency_key: "license-live-sub_mismatch",
+          to: "buyer@example.test",
+          from: "satus <noreply@mail.satus.sh>",
+          subject: "Your satus.sh license key",
+          html: "<p>key</p>",
+          text: `satus activate ${sandboxKey}`,
+          label: "license-delivery",
+          queued_at: new Date().toISOString(),
+        },
+      },
+    ];
+    const insert = vi.fn(() => Promise.resolve({ error: null }));
+
+    const rpc = vi.fn((name: string, args: { queue_name: string }) => {
+      if (name === "read_email_batch") {
+        return Promise.resolve({
+          data: args.queue_name === "transactional_emails" ? [...queue] : [],
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: null, error: null });
+    });
+
+    const from = () => {
+      const chain = {
+        select: () => chain,
+        eq: () => chain,
+        in: () => chain,
+        single: () => Promise.resolve({ data: null, error: null }),
+        maybeSingle: () => Promise.resolve({ data: null, error: null }),
+        insert,
+        then: (resolve: (result: { data: unknown[]; error: null }) => void) =>
+          resolve({ data: [], error: null }),
+      };
+      return chain;
+    };
+
+    createClient.mockReturnValue({ from, rpc });
+    const resend = vi.fn(() => Promise.resolve(Response.json({ id: "re_never" })));
+    vi.stubGlobal("fetch", resend);
+
+    const res = await handlers().POST!({
+      request: new Request("http://localhost/api/internal/email/queue/process", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${serviceKey}` },
+      }),
+      params: {},
+    });
+    expect(await res.json()).toEqual({ processed: 0 });
+    expect(resend).not.toHaveBeenCalled();
+    expect(insert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: "failed",
+        error_message: "Queued license environment mismatch",
+      }),
+    );
   });
 });

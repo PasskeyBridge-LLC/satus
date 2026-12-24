@@ -46,7 +46,7 @@ export interface EnqueueTransactionalEmailInput {
 export type EnqueueTransactionalEmailResult =
   | {
       ok: true;
-      status: "queued";
+      status: "queued" | "already_queued";
       messageId: string;
     }
   | {
@@ -106,9 +106,49 @@ export async function enqueueTransactionalEmail(
   }
 
   const messageId = crypto.randomUUID();
-  const idempotencyKey = input.idempotencyKey || messageId;
+  const explicitIdempotencyKey = input.idempotencyKey?.trim() || null;
+  const idempotencyKey = explicitIdempotencyKey || messageId;
   const templateData: TemplateData = input.templateData ?? {};
   const normalizedEmail = effectiveRecipient.toLowerCase();
+
+  // 1b. Check durable intent before suppression/rendering so replays of an
+  // already-queued or sent email short-circuit cleanly. Fail closed on DB
+  // errors so callers retry rather than bypassing deduplication.
+  if (explicitIdempotencyKey) {
+    const { data: existingIntents, error: intentError } = await supabaseAdmin
+      .from("email_send_log")
+      .select("message_id, status")
+      .eq("idempotency_key", explicitIdempotencyKey)
+      .in("status", ["pending", "sent"])
+      .limit(1);
+
+    if (intentError) {
+      console.error("Email delivery intent check failed—refusing to enqueue", {
+        error: intentError,
+        templateName,
+        recipient_redacted: redactEmail(effectiveRecipient),
+      });
+      return {
+        ok: false,
+        status: "error",
+        error: "Failed to verify email delivery intent",
+      };
+    }
+
+    const existingIntent = existingIntents?.[0];
+    if (existingIntent) {
+      console.log("Transactional email already enqueued or sent; skipping duplicate", {
+        templateName,
+        status: existingIntent.status,
+        recipient_redacted: redactEmail(effectiveRecipient),
+      });
+      return {
+        ok: true,
+        status: "already_queued",
+        messageId: existingIntent.message_id ?? messageId,
+      };
+    }
+  }
 
   // 2. Check suppression list (fail-closed: if we can't verify, don't send).
   const { data: suppressed, error: suppressionError } = await supabaseAdmin
@@ -286,36 +326,39 @@ export async function enqueueTransactionalEmail(
     return { ok: false, status: "error", error: "Failed to render email" };
   }
 
-  // 5. Enqueue the pre-rendered email for async processing by the dispatcher.
-  // Log pending BEFORE enqueue so we have a record even if enqueue crashes.
-  await supabaseAdmin.from("email_send_log").insert({
-    message_id: messageId,
-    template_name: templateName,
-    recipient_email: effectiveRecipient,
-    status: "pending",
-  });
-
-  const { error: enqueueError } = await supabaseAdmin.rpc("enqueue_email", {
-    queue_name: "transactional_emails",
-    payload: {
-      message_id: messageId,
-      to: effectiveRecipient,
-      from: `${SITE_NAME} <noreply@${FROM_DOMAIN}>`,
-      sender_domain: SENDER_DOMAIN,
-      subject: resolvedSubject,
-      html,
-      text: plainText,
-      purpose: "transactional",
-      label: templateName,
-      idempotency_key: idempotencyKey,
-      unsubscribe_token: unsubscribeToken,
-      queued_at: new Date().toISOString(),
+  // 5. Atomically record durable intent and enqueue the pre-rendered email.
+  // If pgmq.send fails, Postgres rolls back the pending intent insert so
+  // callers (e.g. Stripe webhook retries) can safely retry.
+  const { data: enqueueData, error: enqueueError } = await supabaseAdmin.rpc(
+    "enqueue_email_with_intent",
+    {
+      queue_name: "transactional_emails",
+      payload: {
+        message_id: messageId,
+        to: effectiveRecipient,
+        from: `${SITE_NAME} <noreply@${FROM_DOMAIN}>`,
+        sender_domain: SENDER_DOMAIN,
+        subject: resolvedSubject,
+        html,
+        text: plainText,
+        purpose: "transactional",
+        label: templateName,
+        idempotency_key: idempotencyKey,
+        unsubscribe_token: unsubscribeToken,
+        queued_at: new Date().toISOString(),
+      },
+      p_message_id: messageId,
+      p_template_name: templateName,
+      p_recipient_email: effectiveRecipient,
+      p_idempotency_key: explicitIdempotencyKey,
     },
-  });
+  );
 
-  if (enqueueError) {
+  const enqueueRow = Array.isArray(enqueueData) ? enqueueData[0] : enqueueData;
+
+  if (enqueueError || !enqueueRow || typeof enqueueRow.enqueued !== "boolean") {
     console.error("Failed to enqueue email", {
-      error: enqueueError,
+      error: enqueueError ?? "Missing enqueue_email_with_intent response",
       templateName,
       recipient_redacted: redactEmail(effectiveRecipient),
     });
@@ -329,6 +372,18 @@ export async function enqueueTransactionalEmail(
     });
 
     return { ok: false, status: "error", error: "Failed to enqueue email" };
+  }
+
+  if (!enqueueRow.enqueued) {
+    console.log("Transactional email already enqueued concurrently; skipping duplicate", {
+      templateName,
+      recipient_redacted: redactEmail(effectiveRecipient),
+    });
+    return {
+      ok: true,
+      status: "already_queued",
+      messageId: enqueueRow.existing_message_id ?? messageId,
+    };
   }
 
   console.log("Transactional email enqueued", {
