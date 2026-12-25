@@ -97,13 +97,27 @@ jobs:
         env:
           XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
 
-      - name: Assert dry-run touched at least one table
+      - name: Assert dry-run planned at least one table
         run: |
           set -euo pipefail
-          if [ "${{ steps.dryrun.outputs.tables-seeded }}" -lt 1 ]; then
-            echo "expected tables-seeded >= 1, got '${{ steps.dryrun.outputs.tables-seeded }}'" >&2
+          # Since #126, tables-seeded is 0 on a dry run because nothing is
+          # inserted. The planned tables are in the run manifest.
+          seeded="${{ steps.dryrun.outputs.tables-seeded }}"
+          if [ "$seeded" != "0" ]; then
+            echo "expected tables-seeded 0 on dry-run, got '$seeded'" >&2
             exit 1
           fi
+          status=$(jq -r '.status // empty' .satus/last-run.json)
+          if [ "$status" != "dry_run" ]; then
+            echo "expected manifest status dry_run, got '$status'" >&2
+            exit 1
+          fi
+          planned=$(jq -r '(.tables // []) | length' .satus/last-run.json)
+          if [ "$planned" -lt 1 ]; then
+            echo "expected dry-run to plan >= 1 table, got '$planned'" >&2
+            exit 1
+          fi
+          echo "dry-run planned $planned tables; tables-seeded=$seeded"
 
       # Runs on xAI (default model grok-4.20-0309-non-reasoning) since
       # 2026-09-26. The in-repo CLI is on PATH, so this exercises the xai
