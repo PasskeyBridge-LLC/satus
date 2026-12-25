@@ -1,6 +1,6 @@
 {
   "name": "@passkeybridge/satus",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "description": "Generate realistic seed data for Postgres. Respects foreign keys, constraints, and your schema.",
   "license": "SEE LICENSE IN LICENSE",
   "author": "PasskeyBridge LLC <support@satus.sh>",

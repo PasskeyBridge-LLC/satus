@@ -6,7 +6,13 @@ The CLI tarball ships from `packages/cli/` under `@passkeybridge/satus`. The mar
 
 ## [Unreleased]
 
+## [0.3.14]
+
 ### Fixed
+
+- **`sslmode=verify-ca` and `sslmode=verify-full` verify the server certificate.** In 0.3.13, `satus generate` set `rejectUnauthorized: false` whenever the DSN asked for SSL or pointed at a known managed host (Supabase, Neon, RDS, Render), so these two modes connected without checking the certificate. `verify-full` now requires a trusted certificate chain and checks the hostname. `verify-ca` requires a trusted certificate chain and skips the hostname check, matching libpq. Certificate settings in the DSN, such as `sslrootcert`, are kept. `sslmode=require` and `sslmode=prefer` still connect without certificate verification, and a managed host with no `sslmode` keeps the 0.3.13 behavior. A connection that used `verify-ca` or `verify-full` with a certificate Node cannot verify now fails with exit code 1 ([#114](https://github.com/PasskeyBridge-LLC/satus/pull/114)).
+
+- **`satus generate --json` writes one JSON failure object to stdout when the run stops before planning.** In 0.3.13 these early exits wrote only to stderr and left stdout empty: no database connection configured, an unknown provider, a missing provider API key, a failed Postgres connection, the non-empty database guard (exit 11), no tables in the schema, and an FK cycle with no nullable back-edge (exit 10). Each of those exits now writes `{"status":"failed","exit_code":<code>,"error_message":<message>}` to stdout, and an unexpected error writes the same shape with exit code 1. Exit codes are unchanged. Stdout and `console.log` are restored before the process exits ([#126](https://github.com/PasskeyBridge-LLC/satus/pull/126)).
 
 - **Array columns are planned as arrays of the element type.** `information_schema.columns` reports `integer[]` as `udt_name` `_int4`. In 0.3.13 the type switch had no case for array `udt_name`s, so `satus generate --dry-run` planned the column as a string, exited 0, and a real insert then failed when Postgres rejected values such as `tags_1`. Array types whose element is a mapped scalar now produce a JSON Schema array, the dry-run simulator emits JavaScript arrays, and the writer passes those arrays through to the `pg` driver rather than running them through `JSON.stringify`. The invoices schema from [#100](https://github.com/PasskeyBridge-LLC/satus/pull/100) is covered by tests, including a live insert against PostgreSQL 17.
 
