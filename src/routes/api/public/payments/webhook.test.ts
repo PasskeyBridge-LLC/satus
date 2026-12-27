@@ -91,6 +91,7 @@ const licenses = new Map<string, LicenseRow>();
 
 /** Models the unique subscription id and records writes and email requests. */
 const dbStub = {
+  rpc: () => Promise.resolve({ data: 1, error: null }),
   from: (table: string) => {
     calls.push({ op: "db.from", arg: table });
     const filters: Array<[string, string]> = [];

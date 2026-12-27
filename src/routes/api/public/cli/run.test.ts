@@ -91,7 +91,7 @@ describe("POST /api/public/cli/run rate limit", () => {
   it("returns 429 and does not write once the IP hash is over the hourly ceiling", async () => {
     rpcResult.current = { data: 61, error: null };
     const res = await postHandler()({
-      request: request(VALID, { "x-forwarded-for": "203.0.113.50, 10.0.0.1" }),
+      request: request(VALID, { "x-vercel-forwarded-for": "203.0.113.50, 10.0.0.1" }),
     });
     expect(res.status).toBe(429);
     expect(await res.json()).toEqual({ ok: false, reason: "rate_limited" });
@@ -109,7 +109,7 @@ describe("POST /api/public/cli/run rate limit", () => {
   it("fails closed when the counter errors, and writes nothing", async () => {
     rpcResult.current = { data: null, error: { message: "counter down" } };
     const res = await postHandler()({
-      request: request(VALID, { "cf-connecting-ip": "198.51.100.8" }),
+      request: request(VALID, { "x-vercel-forwarded-for": "198.51.100.8" }),
     });
     expect(res.status).toBe(429);
     expect(calls.map((c) => c.op)).toEqual(["rpc"]);
@@ -118,7 +118,7 @@ describe("POST /api/public/cli/run rate limit", () => {
   it("fails closed when the counter returns a non-number", async () => {
     rpcResult.current = { data: null, error: null };
     const res = await postHandler()({
-      request: request(VALID, { "x-forwarded-for": "198.51.100.9" }),
+      request: request(VALID, { "x-real-ip": "198.51.100.9" }),
     });
     expect(res.status).toBe(429);
     expect(calls.some((c) => c.op === "from")).toBe(false);
@@ -127,28 +127,40 @@ describe("POST /api/public/cli/run rate limit", () => {
   it("writes when the counter is at the ceiling", async () => {
     rpcResult.current = { data: 60, error: null };
     const res = await postHandler()({
-      request: request(VALID, { "x-forwarded-for": "198.51.100.10" }),
+      request: request(VALID, { "x-vercel-forwarded-for": "198.51.100.10" }),
     });
     expect(res.status).toBe(200);
     expect(calls.map((c) => c.op)).toEqual(["rpc", "from", "insert"]);
   });
 
-  it("prefers cf-connecting-ip and hashes a missing address as unknown", async () => {
+  it("prefers x-vercel-forwarded-for over x-real-ip, ignores cf-connecting-ip, and falls back to unknown", async () => {
     rpcResult.current = { data: 61, error: null };
     await postHandler()({
       request: request(VALID, {
         "cf-connecting-ip": "192.0.2.4",
-        "x-forwarded-for": "203.0.113.9",
+        "x-vercel-forwarded-for": "203.0.113.9",
+        "x-real-ip": "198.51.100.12",
       }),
     });
     expect(calls[0]?.arg).toMatchObject({
-      args: { p_key: hashIp("192.0.2.4") },
+      args: { p_key: hashIp("203.0.113.9") },
+    });
+
+    calls.length = 0;
+    await postHandler()({
+      request: request(VALID, {
+        "cf-connecting-ip": "192.0.2.4",
+        "x-real-ip": "198.51.100.12",
+      }),
+    });
+    expect(calls[0]?.arg).toMatchObject({
+      args: { p_key: hashIp("198.51.100.12") },
     });
 
     calls.length = 0;
     await postHandler()({ request: request(VALID) });
     expect(calls[0]?.arg).toMatchObject({
-      args: { p_key: hashIp("unknown") },
+      args: { p_key: "unknown" },
     });
   });
 
@@ -164,7 +176,10 @@ describe("POST /api/public/cli/run rate limit", () => {
     rpcResult.current = { data: 2, error: null };
     const id = "11111111-1111-4111-8111-111111111111";
     const res = await postHandler()({
-      request: request({ ...VALID, id, status: "running" }, { "x-forwarded-for": "192.0.2.20" }),
+      request: request(
+        { ...VALID, id, status: "running" },
+        { "x-vercel-forwarded-for": "192.0.2.20" },
+      ),
     });
     expect(res.status).toBe(200);
     expect(calls.map((c) => c.op)).toEqual(["rpc", "from", "upsert"]);

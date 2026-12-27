@@ -55,7 +55,7 @@ function post() {
   return POST({
     request: new Request("http://localhost/api/public/license/verify", {
       method: "POST",
-      headers: { "content-type": "application/json", "cf-connecting-ip": IP },
+      headers: { "content-type": "application/json", "x-vercel-forwarded-for": IP },
       body: JSON.stringify({ key: KEY }),
     }),
   });

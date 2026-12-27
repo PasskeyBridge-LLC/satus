@@ -26,8 +26,8 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
-import crypto from "node:crypto";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { rateLimitClientKey } from "@/lib/client-ip.server";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -95,11 +95,6 @@ async function overLimit(
     return true;
   }
   return typeof data === "number" && data > limit;
-}
-
-function hashIp(ip: string | null): string {
-  if (!ip) return "unknown";
-  return crypto.createHash("sha256").update(ip).digest("hex").slice(0, 32);
 }
 
 const PROFILE_HINTS: Record<string, string> = {
@@ -178,12 +173,7 @@ export const Route = createFileRoute("/api/public/demo/generate")({
           return json(400, { error: "invalid_payload" });
         }
 
-        const ip =
-          request.headers.get("cf-connecting-ip") ??
-          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-          null;
-
-        if (await overLimit(RATE_BUCKET_IP, hashIp(ip), 3600, RATE_LIMIT_IP)) {
+        if (await overLimit(RATE_BUCKET_IP, rateLimitClientKey(request), 3600, RATE_LIMIT_IP)) {
           return json(429, { error: "rate_limited", scope: "ip" });
         }
         if (await overLimit(RATE_BUCKET_GLOBAL, "all", 86400, RATE_LIMIT_GLOBAL)) {

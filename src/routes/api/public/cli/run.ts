@@ -31,8 +31,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { TELEMETRY_PROVIDERS } from "@/lib/telemetry-providers";
 import { z } from "zod";
-import crypto from "node:crypto";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { rateLimitClientKey } from "@/lib/client-ip.server";
 
 // Two posts per generate (running, then success or failed). 60/hour is
 // thirty generates from one address: above interactive use, still a bound
@@ -136,19 +136,6 @@ function toRow(data: z.infer<typeof RunSchema>): Record<string, unknown> {
   return row;
 }
 
-function hashIp(ip: string | null): string {
-  const value = ip && ip.length > 0 ? ip : "unknown";
-  return crypto.createHash("sha256").update(value).digest("hex").slice(0, 32);
-}
-
-function clientIp(request: Request): string | null {
-  return (
-    request.headers.get("cf-connecting-ip") ??
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    null
-  );
-}
-
 async function overLimit(ipHash: string): Promise<boolean> {
   const { data, error } = await supabaseAdmin.rpc("check_rate_limit", {
     p_bucket: RATE_BUCKET,
@@ -177,7 +164,7 @@ export const Route = createFileRoute("/api/public/cli/run")({
         if (!parsed.success) {
           return json(400, { ok: false, reason: "invalid_payload", issues: parsed.error.issues });
         }
-        if (await overLimit(hashIp(clientIp(request)))) {
+        if (await overLimit(rateLimitClientKey(request))) {
           return json(429, { ok: false, reason: "rate_limited" });
         }
         const row = toRow(parsed.data);

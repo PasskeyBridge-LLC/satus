@@ -62,7 +62,7 @@ function makePostRequest(body: unknown, headers: Record<string, string> = {}): R
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "cf-connecting-ip": "203.0.113.10",
+      "x-vercel-forwarded-for": "203.0.113.10",
       "user-agent": "vitest",
       ...headers,
     },
