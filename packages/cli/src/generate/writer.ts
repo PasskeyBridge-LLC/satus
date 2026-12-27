@@ -161,8 +161,13 @@ export async function updateBrokenEdge(
   column: string,
   parentRefColumn: string,
   parentPkRows: Array<Record<string, unknown>>,
+  childPkRows: Array<Record<string, unknown>>,
 ): Promise<number> {
-  if (parentPkRows.length === 0 || childTable.primaryKey.length === 0) return 0;
+  if (parentPkRows.length === 0 || childTable.primaryKey.length === 0 || childPkRows.length === 0)
+    return 0;
+  const inserted = new Set(
+    childPkRows.map((row) => childTable.primaryKey.map((c) => String(row[c])).join("\u0000")),
+  );
   const pkCols = childTable.primaryKey.map(quoteIdent).join(", ");
   const sel = await client.query(
     `select ${pkCols} from ${quoteIdent(childTable.schema)}.${quoteIdent(childTable.name)} ` +
@@ -172,6 +177,8 @@ export async function updateBrokenEdge(
 
   let updated = 0;
   for (const row of sel.rows as Array<Record<string, unknown>>) {
+    const key = childTable.primaryKey.map((c) => String(row[c])).join("\u0000");
+    if (!inserted.has(key)) continue;
     const parent = parentPkRows[Math.floor(Math.random() * parentPkRows.length)]!;
     const where = childTable.primaryKey.map((c, i) => `${quoteIdent(c)} = $${i + 2}`).join(" and ");
     const sql =

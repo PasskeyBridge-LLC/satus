@@ -288,7 +288,15 @@ export async function runGenerate(
       const child = byName.get(edge.table);
       const parents = pkPool.get(edge.refTable) ?? [];
       if (!child || parents.length === 0) continue;
-      const n = await updateBrokenEdge(client, child, edge.column, edge.refColumn, parents);
+      const children = pkPool.get(edge.table) ?? [];
+      const n = await updateBrokenEdge(
+        client,
+        child,
+        edge.column,
+        edge.refColumn,
+        parents,
+        children,
+      );
       if (n > 0) {
         process.stdout.write(
           pc.dim(`  wired ${edge.table}.${edge.column} -> ${edge.refTable} (${n} rows)\n`),
