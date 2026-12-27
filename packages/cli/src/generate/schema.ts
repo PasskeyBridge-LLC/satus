@@ -156,7 +156,7 @@ function scalarJsonType(udt: string, col: Column): JsonType | null {
       // JSON value encoded as a string; the writer stores that text as json.
       return {
         type: "string",
-        description: "A JSON value encoded as a string, for example {\"ok\":true}.",
+        description: 'A JSON value encoded as a string, for example {"ok":true}.',
       };
     case "text":
     case "varchar":
@@ -309,10 +309,7 @@ export function buildRowSchema(table: Table, batchSize: number): RowSchema {
   };
 
   const insertColumns = [
-    ...new Set([
-      ...modelColumns.map((c) => c.name),
-      ...table.foreignKeys.map((fk) => fk.column),
-    ]),
+    ...new Set([...modelColumns.map((c) => c.name), ...table.foreignKeys.map((fk) => fk.column)]),
   ];
 
   return {

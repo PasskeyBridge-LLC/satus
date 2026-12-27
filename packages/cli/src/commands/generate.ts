@@ -266,7 +266,10 @@ export function registerGenerate(program: Command): void {
 
         const schemaName = opts.schema ?? cfg?.schema ?? "public";
         const profile = resolveProfile(opts.profile, cfg);
-        const model = opts.model ?? cfg?.model ?? DEFAULT_MODELS[providerId];
+        const model =
+          opts.model ??
+          (cfg?.provider === providerId ? cfg?.model : undefined) ??
+          DEFAULT_MODELS[providerId];
         const exclude = cfg?.exclude ?? [];
         // A config written by `satus init` before 0.3.13 pins gpt-4o-mini,
         // which shuts down on 2027-01-14. Say so on stderr; the run continues.

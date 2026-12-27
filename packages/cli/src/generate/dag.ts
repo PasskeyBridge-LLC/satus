@@ -101,7 +101,6 @@ function kahn(
   return { order, unresolved };
 }
 
-
 function stronglyConnected(
   nodes: Set<string>,
   edges: Edge[],

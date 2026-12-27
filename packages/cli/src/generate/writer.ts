@@ -82,8 +82,7 @@ export async function insertRows(
       placeholders.push("(" + tuple.join(", ") + ")");
     }
     const sql =
-      `insert into ${target} ` +
-      `(${colSql}) values ${placeholders.join(", ")}${returning}`;
+      `insert into ${target} ` + `(${colSql}) values ${placeholders.join(", ")}${returning}`;
     const result = await client.query(sql, values);
     inserted += result.rowCount ?? 0;
     returnedPkRows.push(...(result.rows ?? []));
