@@ -207,6 +207,17 @@ export async function runGenerate(
         );
       }
 
+      if (!Array.isArray(data?.rows)) {
+        throw new Error(
+          `Provider returned no rows array for ${table.name}. Lower --batch-size and try again.`,
+        );
+      }
+      if (data.rows.length === 0) {
+        throw new Error(
+          `Provider returned zero rows for ${table.name}. Lower --batch-size and try again.`,
+        );
+      }
+
       // Inject FK values from parent pools. If the column is nullable and
       // we have no parents, leave it null; otherwise we fail loudly because
       // a NOT NULL FK with no parent rows is a planning bug.
@@ -270,7 +281,7 @@ export async function runGenerate(
       }
 
       allRows.push(...data.rows);
-      produced += thisBatch;
+      produced += data.rows.length;
       process.stdout.write(pc.dim("."));
     }
 
