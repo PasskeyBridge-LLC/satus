@@ -128,12 +128,13 @@ export const Route = createFileRoute("/email/unsubscribe")({
           return Response.json({ success: false, reason: "already_unsubscribed" });
         }
 
-        // Add email to suppressed list (upsert to handle duplicates)
+        // Insert suppression only if no row exists so bounce/complaint suppressions
+        // are never downgraded to marketing-only unsubscribes.
         const { error: suppressError } = await supabase
           .from("suppressed_emails")
           .upsert(
             { email: tokenRecord.email.toLowerCase(), reason: "unsubscribe" },
-            { onConflict: "email" },
+            { onConflict: "email", ignoreDuplicates: true },
           );
 
         if (suppressError) {
