@@ -37,6 +37,13 @@ vi.mock("@/integrations/supabase/client.server", () => ({
           return chain;
         },
         select: () => chain,
+        eq: () => chain,
+        is: () => chain,
+        update: (row: unknown) => {
+          calls.push({ op: "update", arg: row });
+          return chain;
+        },
+        maybeSingle: () => Promise.resolve({ data: null, error: null }),
         single: () =>
           Promise.resolve({
             data: { id: "00000000-0000-4000-8000-000000000001" },
@@ -172,7 +179,7 @@ describe("POST /api/public/cli/run rate limit", () => {
     expect(calls).toEqual([]);
   });
 
-  it("upserts by id only after the counter accepts the call", async () => {
+  it("inserts a new id only after the counter accepts the call", async () => {
     rpcResult.current = { data: 2, error: null };
     const id = "11111111-1111-4111-8111-111111111111";
     const res = await postHandler()({
@@ -182,6 +189,6 @@ describe("POST /api/public/cli/run rate limit", () => {
       ),
     });
     expect(res.status).toBe(200);
-    expect(calls.map((c) => c.op)).toEqual(["rpc", "from", "upsert"]);
+    expect(calls.map((c) => c.op)).toEqual(["rpc", "from", "from", "insert"]);
   });
 });
