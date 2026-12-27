@@ -112,6 +112,50 @@ describe("startInstance requestMiddleware ordering", () => {
     });
   });
 
+  it.each([
+    "/api/public/payments/webhook",
+    "/api/public/waitlist",
+    "/email/unsubscribe",
+    "/_serverFn/createCheckoutSession",
+  ])(
+    "captures and rethrows unhandled errors on machine endpoint %s without rendering HTML",
+    async (pathname) => {
+      vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.us.sentry.io/1");
+      const middlewares = await loadRequestMiddlewares();
+      const boom = new Error(`machine endpoint failure on ${pathname}`);
+
+      await expect(
+        runRequestMiddlewareChain(middlewares, pathname, async () => {
+          throw boom;
+        }),
+      ).rejects.toBe(boom);
+
+      expect(captureException).toHaveBeenCalledTimes(1);
+      expect(captureException).toHaveBeenCalledWith(boom, {
+        mechanism: {
+          type: "auto.middleware.tanstackstart.request",
+          handled: false,
+        },
+      });
+    },
+  );
+
+  it("still renders the branded 500 HTML page for the human /unsubscribe route", async () => {
+    vi.stubEnv("SENTRY_DSN", "");
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const middlewares = await loadRequestMiddlewares();
+    const boom = new Error("unsubscribe page render boom");
+
+    const response = await runRequestMiddlewareChain(middlewares, "/unsubscribe", async () => {
+      throw boom;
+    });
+
+    expect(errorSpy).toHaveBeenCalledWith(boom);
+    expect(response.status).toBe(500);
+    expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(await response.text()).toBe(renderErrorPage());
+  });
+
   it("captures and rethrows errors with statusCode instead of turning them into a 500 page", async () => {
     vi.stubEnv("SENTRY_DSN", "https://public@example.ingest.us.sentry.io/1");
     const middlewares = await loadRequestMiddlewares();
