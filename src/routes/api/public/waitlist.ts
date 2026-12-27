@@ -19,6 +19,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import crypto from "node:crypto";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { UNKNOWN_CLIENT_IP_KEY, getTrustedClientIp, hashClientIp } from "@/lib/client-ip.server";
 import { enqueueTransactionalEmail } from "@/lib/email-enqueue.server";
 
 const CORS = {
@@ -62,11 +63,6 @@ async function rateLimited(key: string): Promise<boolean> {
     return false;
   }
   return typeof data === "number" && data > RATE_LIMIT;
-}
-
-function hashIp(ip: string | null): string | null {
-  if (!ip) return null;
-  return crypto.createHash("sha256").update(ip).digest("hex").slice(0, 32);
 }
 
 /**
@@ -138,13 +134,9 @@ export const Route = createFileRoute("/api/public/waitlist")({
           });
         }
 
-        const ip =
-          request.headers.get("cf-connecting-ip") ??
-          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-          null;
-        const ipHash = hashIp(ip);
+        const ipHash = hashClientIp(getTrustedClientIp(request));
 
-        if (ipHash && (await rateLimited(ipHash))) {
+        if (await rateLimited(ipHash ?? UNKNOWN_CLIENT_IP_KEY)) {
           return json(429, { error: "rate_limited" });
         }
 

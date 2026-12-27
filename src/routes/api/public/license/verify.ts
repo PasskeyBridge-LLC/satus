@@ -12,9 +12,9 @@
 
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
-import crypto from "node:crypto";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { loadServerSentry } from "@/instrument.server";
+import { rateLimitClientKey } from "@/lib/client-ip.server";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -110,11 +110,6 @@ export async function reportVerifyFailure(kind: VerifyFailure, error: unknown): 
   }
 }
 
-function hashIp(ip: string | null): string | null {
-  if (!ip) return null;
-  return crypto.createHash("sha256").update(ip).digest("hex").slice(0, 32);
-}
-
 /**
  * The CLI's license contract is plan ∈ 'free' | 'pro' | 'team' — the shipped
  * binary literally gates paid caps on `plan === 'pro' || plan === 'team'`.
@@ -156,12 +151,7 @@ export const Route = createFileRoute("/api/public/license/verify")({
           return json(400, { valid: false, reason: "invalid_key_format" });
         }
 
-        const ip =
-          request.headers.get("cf-connecting-ip") ??
-          request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-          null;
-        const ipHash = hashIp(ip);
-        if (ipHash && (await rateLimited(ipHash))) {
+        if (await rateLimited(rateLimitClientKey(request))) {
           return json(429, { valid: false, reason: "rate_limited" });
         }
 

@@ -42,6 +42,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import crypto from "node:crypto";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { rateLimitClientKey } from "@/lib/client-ip.server";
 
 const ORIGIN = "https://satus.sh";
 const TEST_KEY = "satus_test_e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0";
@@ -260,11 +261,6 @@ const RATE_BUCKET_GLOBAL = "e2e_health_global";
 const RATE_LIMIT_GLOBAL = 60;
 const RATE_WINDOW_GLOBAL_SECONDS = 86400;
 
-function hashIp(ip: string | null): string {
-  if (!ip) return "unknown";
-  return crypto.createHash("sha256").update(ip).digest("hex").slice(0, 32);
-}
-
 /**
  * Fails CLOSED, unlike /license/verify. That endpoint fails open because a
  * broken counter there costs a few extra reads; here it costs magic links,
@@ -290,12 +286,14 @@ async function overLimit(
 }
 
 async function rateLimitedResponse(request: Request): Promise<Response | null> {
-  const ip =
-    request.headers.get("cf-connecting-ip") ??
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    null;
-
-  if (await overLimit(RATE_BUCKET_IP, hashIp(ip), RATE_WINDOW_IP_SECONDS, RATE_LIMIT_IP)) {
+  if (
+    await overLimit(
+      RATE_BUCKET_IP,
+      rateLimitClientKey(request),
+      RATE_WINDOW_IP_SECONDS,
+      RATE_LIMIT_IP,
+    )
+  ) {
     return Response.json({ error: "rate_limited", scope: "ip" }, { status: 429 });
   }
   if (await overLimit(RATE_BUCKET_GLOBAL, "all", RATE_WINDOW_GLOBAL_SECONDS, RATE_LIMIT_GLOBAL)) {
