@@ -37,9 +37,11 @@ const sentryFunctionMiddleware = createMiddleware({ type: "function" }).server((
 );
 
 export const startInstance = createStart(() => ({
-  // Sentry first so request and serverFn errors are captured before our
-  // branded HTML 500 middleware swallows them.
-  requestMiddleware: [sentryRequestMiddleware, errorMiddleware],
+  // TanStack Start wraps requestMiddleware outer-to-inner (index 0 outermost):
+  // errorMiddleware sits outside sentryRequestMiddleware so Sentry captures
+  // and rethrows unhandled route errors before errorMiddleware turns them into
+  // a branded HTML 500 response.
+  requestMiddleware: [errorMiddleware, sentryRequestMiddleware],
   // attachSupabaseAuth forwards the user's bearer token on every serverFn
   // RPC. No protected serverFns ship in v1, but the middleware is harmless
   // and keeps any future requireSupabaseAuth route working out of the box.
