@@ -114,10 +114,11 @@ runs:
 
         # Build the CLI flag list from action inputs. Only pass flags the
         # user actually set so the CLI's own defaults still apply.
-        FLAGS=(--json --rows "$INPUT_ROWS" --max-cost "$INPUT_MAX_COST")
+        FLAGS=(--json --rows "$INPUT_ROWS")
         if [ -n "$INPUT_PROFILE" ]; then
           FLAGS+=(--profile "$INPUT_PROFILE")
         fi
+        FLAGS+=(--max-cost "$INPUT_MAX_COST")
         if [ -n "$INPUT_PROVIDER" ]; then
           FLAGS+=(--provider "$INPUT_PROVIDER")
         fi
