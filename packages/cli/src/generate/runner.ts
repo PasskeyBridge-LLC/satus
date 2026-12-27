@@ -119,8 +119,10 @@ function pickRandom<T>(arr: T[]): T {
  */
 function referencedColumnsByTable(tables: Table[]): Map<string, string[]> {
   const byTable = new Map<string, Set<string>>();
+  const schemas = new Map(tables.map((t) => [t.name, t.schema]));
   for (const t of tables) {
     for (const fk of t.foreignKeys) {
+      if (schemas.get(fk.refTable) !== fk.refSchema) continue;
       const set = byTable.get(fk.refTable) ?? new Set<string>();
       set.add(fk.refColumn);
       byTable.set(fk.refTable, set);
@@ -205,6 +207,10 @@ export async function runGenerate(
       // a NOT NULL FK with no parent rows is a planning bug.
       for (const row of data.rows) {
         for (const fk of rowSchema.fkColumns) {
+          if (fk.refSchema !== table.schema) {
+            // Parent lives in another schema and is not in this run set.
+            continue;
+          }
           if (fk.refTable === table.name) {
             // Self-reference: leave null (caller can wire up post-hoc).
             row[fk.column] = null;

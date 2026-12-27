@@ -52,6 +52,7 @@ function buildEdges(tables: Table[]): { byName: Map<string, Table>; edges: Edge[
   const edges: Edge[] = [];
   for (const t of tables) {
     for (const fk of t.foreignKeys) {
+      if (fk.refSchema !== t.schema) continue;
       if (fk.refTable === t.name) continue;
       if (!byName.has(fk.refTable)) continue;
       const col = t.columns.find((c) => c.name === fk.column);
