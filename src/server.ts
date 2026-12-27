@@ -3,6 +3,7 @@ import "./lib/error-capture";
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { withServerSentry } from "./instrument.server";
 import { renderErrorPage } from "./lib/error-page";
+import { isMachineEndpointRequest, jsonErrorResponse } from "./lib/machine-endpoints";
 import { stripModulePreloads } from "./lib/strip-modulepreload";
 
 type ServerEntry = {
@@ -40,7 +41,7 @@ function isCatastrophicSsrErrorBody(body: string, responseStatus: number): boole
   }
 
   const fields = payload as Record<string, unknown>;
-  const expectedKeys = new Set(["message", "status", "unhandled"]);
+  const expectedKeys = new Set(["message", "status", "statusText", "unhandled", "stack"]);
   if (!Object.keys(fields).every((key) => expectedKeys.has(key))) {
     return false;
   }
@@ -54,18 +55,45 @@ function isCatastrophicSsrErrorBody(body: string, responseStatus: number): boole
 
 // h3 swallows in-handler throws into a normal 500 Response with body
 // {"unhandled":true,"message":"HTTPError"}—try/catch alone never fires for those.
-async function normalizeCatastrophicSsrResponse(response: Response): Promise<Response> {
+// TanStack Start's requestHandler also turns non-Error throws into a plain-text
+// 500 "Internal Server Error" response.
+async function normalizeCatastrophicSsrResponse(
+  response: Response,
+  request: Request,
+): Promise<Response> {
   if (response.status < 500) return response;
+  const machineEndpoint = isMachineEndpointRequest(request);
   const contentType = response.headers.get("content-type") ?? "";
-  if (!contentType.includes("application/json")) return response;
 
-  const body = await response.clone().text();
-  if (!isCatastrophicSsrErrorBody(body, response.status)) {
-    return response;
+  if (contentType.includes("application/json")) {
+    const body = await response.clone().text();
+    if (!isCatastrophicSsrErrorBody(body, response.status)) {
+      return response;
+    }
+
+    console.error(consumeLastCapturedError() ?? new Error(`h3 swallowed SSR error: ${body}`));
+    return machineEndpoint ? jsonErrorResponse() : brandedErrorResponse();
   }
 
-  console.error(consumeLastCapturedError() ?? new Error(`h3 swallowed SSR error: ${body}`));
-  return brandedErrorResponse();
+  if (machineEndpoint && contentType.includes("text/plain") && response.status === 500) {
+    const body = await response.clone().text();
+    if (body === "Internal Server Error") {
+      console.error(
+        consumeLastCapturedError() ?? new Error("Unhandled non-Error thrown on machine endpoint"),
+      );
+      return jsonErrorResponse();
+    }
+  }
+
+  if (machineEndpoint && contentType.includes("text/html")) {
+    console.error(
+      consumeLastCapturedError() ??
+        new Error(`Unexpected HTML ${response.status} on machine endpoint`),
+    );
+    return jsonErrorResponse();
+  }
+
+  return response;
 }
 
 async function withoutModulePreload(response: Response): Promise<Response> {
@@ -87,10 +115,10 @@ async function handle(request: Request, env: unknown, ctx: unknown): Promise<Res
   try {
     const handler = await getServerEntry();
     const response = await handler.fetch(request, env, ctx);
-    return await withoutModulePreload(await normalizeCatastrophicSsrResponse(response));
+    return await withoutModulePreload(await normalizeCatastrophicSsrResponse(response, request));
   } catch (error) {
     console.error(error);
-    return brandedErrorResponse();
+    return isMachineEndpointRequest(request) ? jsonErrorResponse() : brandedErrorResponse();
   }
 }
 

@@ -2,14 +2,16 @@ import { createStart, createMiddleware } from "@tanstack/react-start";
 
 import { runSentryMiddleware } from "./instrument.server";
 import { renderErrorPage } from "./lib/error-page";
+import { isMachineEndpoint } from "./lib/machine-endpoints";
 import { attachSupabaseAuth } from "@/integrations/supabase/auth-attacher";
 
 const errorMiddleware = createMiddleware().server(async ({ next, pathname }) => {
   /* Machine endpoints opt out of the HTML error page: their callers are
-   * Postgres (pg_net), Resend's webhook sender, and our own Stripe handler,
-   * all of which want a status code and a JSON body rather than a rendered
-   * 500. */
-  if (pathname.startsWith("/api/internal/")) {
+   * browsers calling APIs/serverFns, the CLI, Postgres (pg_net), Resend,
+   * and Stripe, all of which expect a JSON error body rather than a
+   * rendered HTML 500. Unhandled throws propagate to src/server.ts, which
+   * returns a generic JSON 500 without leaking internal error details. */
+  if (isMachineEndpoint(pathname)) {
     return await next();
   }
 
