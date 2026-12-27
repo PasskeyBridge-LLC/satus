@@ -1,6 +1,7 @@
 import { sendResendEmail } from "@/lib/resend.server";
 import { createClient } from "@supabase/supabase-js";
 import { createFileRoute } from "@tanstack/react-router";
+import { secretMatches } from "@/lib/secret-compare.server";
 
 /**
  * The Supabase client this route uses, on the default (untyped) schema. It
@@ -146,7 +147,7 @@ export const Route = createFileRoute("/api/internal/email/queue/process")({
 
 async function handleQueueProcess(request: Request) {
   const resendKey = process.env.RESEND_API_KEY;
-  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+  const supabaseUrl = process.env.SUPABASE_URL || import.meta.env.VITE_SUPABASE_URL;
   const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const cronSecret = process.env.CRON_SECRET;
 
@@ -164,8 +165,8 @@ async function handleQueueProcess(request: Request) {
   }
 
   const token = authHeader.slice("Bearer ".length).trim();
-  const isCron = cronSecret && token === cronSecret;
-  const isServiceRole = token === supabaseServiceKey;
+  const isCron = secretMatches(token, cronSecret);
+  const isServiceRole = secretMatches(token, supabaseServiceKey);
 
   if (!isCron && !isServiceRole) {
     return Response.json({ error: "Forbidden" }, { status: 403 });

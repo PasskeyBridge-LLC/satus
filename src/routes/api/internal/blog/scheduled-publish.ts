@@ -1,6 +1,7 @@
 import { decide, parseTestInstants } from "@/lib/scheduled-publish.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { builtAt, pending } from "virtual:blog-schedule";
+import { secretMatches } from "@/lib/secret-compare.server";
 
 /**
  * /api/internal/blog/scheduled-publish: Vercel Cron, every minute
@@ -44,7 +45,7 @@ async function handleScheduledPublish(request: Request) {
   if (!authHeader?.startsWith("Bearer ")) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
-  if (authHeader.slice("Bearer ".length).trim() !== cronSecret) {
+  if (!secretMatches(authHeader.slice("Bearer ".length).trim(), cronSecret)) {
     return Response.json({ error: "Forbidden" }, { status: 403 });
   }
 
