@@ -11,8 +11,9 @@
  *   - SHA-256 of the caller IP is stored for abuse triage, never the raw IP
  *   - dedup on (email, tier) via the table's UNIQUE constraint
  *
- * Writes go through `supabaseAdmin` (service role)—RLS still allows anon
- * insert, but using admin avoids depending on a forwarded auth header.
+ * Writes go through `supabaseAdmin` (service role). Direct `anon` and
+ * `authenticated` access to `public.waitlist_signups` is revoked so all
+ * public signups pass through this route's validation and rate limiting.
  */
 
 import { createFileRoute } from "@tanstack/react-router";
