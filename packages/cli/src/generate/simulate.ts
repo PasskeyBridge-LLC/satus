@@ -226,7 +226,11 @@ export function synthesizePkRows(
       }
       const col = table.columns.find((c) => c.name === name);
       const udt = col?.udtName.toLowerCase() ?? "int4";
-      row[name] = udt === "uuid" ? deterministicUuid(i) : i + 1;
+      if (produced === undefined && (udt === "text" || udt === "varchar" || udt === "bpchar" || udt === "citext")) {
+        row[name] = `sim-${i + 1}`;
+      } else {
+        row[name] = udt === "uuid" ? deterministicUuid(i) : i + 1;
+      }
     }
     rows.push(row);
   }

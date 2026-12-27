@@ -292,7 +292,7 @@ export function buildRowSchema(table: Table, batchSize: number): RowSchema {
   };
 
   const jsonSchema = {
-    name: `${table.name}_rows`,
+    name: `${table.name}_rows`.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64),
     schema: {
       type: "object",
       properties: {

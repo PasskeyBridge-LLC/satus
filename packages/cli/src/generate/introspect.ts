@@ -173,7 +173,7 @@ export const INTROSPECT_SQL = `
         when ut.typcategory = 'A' then coalesce(elem_base.typname, elem.typname)
         else null
       end as element_udt_name,
-      coalesce(ut.typtype = 'e' or elem.typtype = 'e', false) as is_enum,
+      coalesce(ut.typtype = 'e' or elem_base.typtype = 'e', false) as is_enum,
       coalesce(enums.labels, '[]'::jsonb) as enum_labels,
       c.domain_name,
       coalesce(dchecks.checks, '[]'::jsonb) as domain_checks
@@ -195,7 +195,7 @@ export const INTROSPECT_SQL = `
       from pg_enum e
       where e.enumtypid = case
         when ut.typtype = 'e' then ut.oid
-        when elem.typtype = 'e' then elem.oid
+        when elem_base.typtype = 'e' then elem_base.oid
         else 0
       end
     ) enums on true

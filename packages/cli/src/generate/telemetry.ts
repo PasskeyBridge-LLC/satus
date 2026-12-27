@@ -180,18 +180,22 @@ export async function reportRun(id: string, payload: RunTelemetry): Promise<void
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
-    await fetch(`${baseUrl()}/api/public/cli/run`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id,
-        cli_version: VERSION,
-        environment: payload.environment ?? "dev",
-        ...payload,
-      }),
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
+    timer.unref();
+    try {
+      await fetch(`${baseUrl()}/api/public/cli/run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id,
+          cli_version: VERSION,
+          environment: payload.environment ?? "dev",
+          ...payload,
+        }),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
   } catch {
     // intentional swallow — telemetry must never break a run
   }

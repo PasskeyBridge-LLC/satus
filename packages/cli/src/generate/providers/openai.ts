@@ -12,7 +12,7 @@
  */
 import type { Provider, ProviderRequest, ProviderResponse } from "./types.js";
 
-const DEFAULT_BASE = process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1";
+const DEFAULT_BASE = (process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/+$/, "");
 
 /**
  * USD per million tokens, keyed by model-id prefix (longest prefix wins).
