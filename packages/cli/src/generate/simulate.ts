@@ -37,6 +37,7 @@ interface JsonSchemaNode {
 }
 
 export function createSimulatedProvider(): Provider {
+  const offsets = new Map<string, number>();
   return {
     id: "simulated",
     model: "simulated/dry-run",
@@ -50,10 +51,12 @@ export function createSimulatedProvider(): Provider {
       const count = rowsNode.minItems ?? rowsNode.maxItems ?? 1;
       const itemSchema = (rowsNode.items ?? {}) as JsonSchemaNode;
       const tableTag = req.jsonSchema.name.replace(/_rows$/, "");
+      const offset = offsets.get(tableTag) ?? 0;
       const rows: Array<Record<string, unknown>> = [];
       for (let i = 0; i < count; i++) {
-        rows.push(synthRow(itemSchema, i, tableTag));
+        rows.push(synthRow(itemSchema, offset + i, tableTag));
       }
+      offsets.set(tableTag, offset + count);
       return {
         data: { rows } as unknown as T,
         usage: { inputTokens: 0, outputTokens: 0, usd: 0 },
