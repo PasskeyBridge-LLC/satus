@@ -70,6 +70,7 @@ export function validateTable(table: Table, opts: ValidateOptions): Finding[] {
   for (const fk of table.foreignKeys) {
     const key = fkPoolKey(fk);
     if (parentValueSets.has(key)) continue;
+    if (fk.refSchema !== table.schema) continue;
     const parents = opts.pkPool.get(fk.refTable) ?? [];
     parentValueSets.set(key, new Set(parents.map((p) => p[fk.refColumn])));
   }
@@ -103,9 +104,9 @@ export function validateTable(table: Table, opts: ValidateOptions): Finding[] {
       }
 
       // FK existence (only when the value is non-null).
-      if (fk) {
+      if (fk && fk.refSchema === table.schema) {
         const allowed = parentValueSets.get(fkPoolKey(fk))!;
-        if (!allowed.has(value) && fk.refTable !== table.name) {
+        if (!allowed.has(value) && !(fk.refTable === table.name && fk.refSchema === table.schema)) {
           findings.push({
             severity: "error",
             table: table.name,
