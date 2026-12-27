@@ -281,10 +281,11 @@ function DemoPage() {
     setError(null);
     setResults([]);
     setRunMeta(null);
+    let db: InstanceType<typeof import("@electric-sql/pglite").PGlite> | null = null;
     try {
       setPhase("engine");
       const { PGlite } = await import("@electric-sql/pglite");
-      const db = new PGlite();
+      db = new PGlite();
 
       setPhase("ddl");
       await db.exec(ddl);
@@ -450,6 +451,11 @@ function DemoPage() {
             "The demo backend is not configured right now. The CLI works regardless: npm i -g @passkeybridge/satus",
           );
         }
+        if (res.status === 400) {
+          throw new Error(
+            "This schema is outside the demo limits: at most 6 tables, 14 generated columns per table, 24 enum values, and a column length of 10,000.",
+          );
+        }
         if (!res.ok) {
           throw new Error("Generation failed upstream. Try again in a minute.");
         }
@@ -514,8 +520,17 @@ function DemoPage() {
           }
           const colSql = insertCols.map(quoteIdent).join(", ");
           const params = insertCols.map((_, j) => `$${j + 1}`).join(", ");
+          const referenced = new Set<string>();
+          for (const other of tables) {
+            for (const fk of other.foreignKeys) {
+              if (fk.refTable === t.name) referenced.add(fk.refColumn);
+            }
+          }
+          const returningCols = [...new Set([...t.primaryKey, ...referenced])];
           const returning =
-            t.primaryKey.length > 0 ? ` returning ${t.primaryKey.map(quoteIdent).join(", ")}` : "";
+            returningCols.length > 0
+              ? ` returning ${returningCols.map(quoteIdent).join(", ")}`
+              : "";
           const sql =
             insertCols.length > 0
               ? `insert into ${quoteIdent(t.name)} (${colSql}) values (${params})${returning}`
@@ -583,6 +598,13 @@ function DemoPage() {
       setPhase("error");
       track("demo_run", { profile: activeProfile, outcome: "error" });
     } finally {
+      if (db) {
+        try {
+          await db.close();
+        } catch {
+          /* Closing a failed engine should not hide the run error. */
+        }
+      }
       running.current = false;
     }
   }

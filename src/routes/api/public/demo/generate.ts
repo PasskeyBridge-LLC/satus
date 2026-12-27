@@ -121,7 +121,11 @@ function buildToolSchema(tables: z.infer<typeof Payload>["tables"], rows: number
     for (const c of t.columns) {
       if (c.enumValues && c.enumValues.length > 0) {
         colProps[c.name] = { enum: c.enumValues };
-      } else if (/int|numeric|float|double|real|decimal/i.test(c.dataType)) {
+      } else if (
+        /^(smallint|integer|bigint|decimal|numeric|real|double precision|smallserial|serial|bigserial)$/i.test(
+          c.dataType.trim(),
+        )
+      ) {
         colProps[c.name] = { type: c.nullable ? ["number", "null"] : "number" };
       } else if (/bool/i.test(c.dataType)) {
         colProps[c.name] = { type: c.nullable ? ["boolean", "null"] : "boolean" };
