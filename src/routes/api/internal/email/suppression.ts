@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { createFileRoute } from "@tanstack/react-router";
+import { methodNotAllowed } from "@/lib/method-not-allowed.server";
 
 // Resend webhook receiver for deliverability suppression.
 //
@@ -156,6 +157,8 @@ function mapReasonToMessage(reason: "bounce" | "complaint"): string {
 export const Route = createFileRoute("/api/internal/email/suppression")({
   server: {
     handlers: {
+      ANY: async () => methodNotAllowed("POST"),
+
       POST: async ({ request }) => {
         const webhookSecret = process.env.RESEND_WEBHOOK_SECRET;
         const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;

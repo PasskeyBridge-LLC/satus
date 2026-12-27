@@ -15,6 +15,7 @@ import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { loadServerSentry } from "@/instrument.server";
 import { rateLimitClientKey } from "@/lib/client-ip.server";
+import { methodNotAllowed } from "@/lib/method-not-allowed.server";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -137,6 +138,8 @@ export const Route = createFileRoute("/api/public/license/verify")({
   server: {
     handlers: {
       OPTIONS: async () => new Response(null, { status: 204, headers: CORS }),
+
+      ANY: async () => methodNotAllowed("POST, OPTIONS", CORS),
 
       POST: async ({ request }) => {
         let raw: unknown;

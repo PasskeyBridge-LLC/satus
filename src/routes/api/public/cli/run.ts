@@ -33,6 +33,7 @@ import { TELEMETRY_PROVIDERS } from "@/lib/telemetry-providers";
 import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { rateLimitClientKey } from "@/lib/client-ip.server";
+import { methodNotAllowed } from "@/lib/method-not-allowed.server";
 
 // Two posts per generate (running, then success or failed). 60/hour is
 // thirty generates from one address: above interactive use, still a bound
@@ -153,6 +154,7 @@ export const Route = createFileRoute("/api/public/cli/run")({
   server: {
     handlers: {
       OPTIONS: async () => new Response(null, { status: 204, headers: CORS }),
+      ANY: async () => methodNotAllowed("POST, OPTIONS", CORS),
       POST: async ({ request }) => {
         let body: unknown;
         try {
