@@ -353,16 +353,25 @@ export function Footer() {
   );
 }
 
-function FooterCol({ title, links }: { title: string; links: [string, string][] }) {
+function isSpaRoute(href: string): boolean {
+  if (!href.startsWith("/") || href.startsWith("//")) return false;
+  const pathname = href.split(/[?#]/, 1)[0];
+  if (pathname === "/api" || pathname.startsWith("/api/")) return false;
+  /* Static files and server-rendered feeds/documents (e.g. /blog/rss.xml,
+   * /sitemap.xml, /llms.txt, /robots.txt) must perform a full document
+   * navigation rather than client-side SPA routing. */
+  return !/\.[a-z0-9]+$/i.test(pathname);
+}
+
+export function FooterCol({ title, links }: { title: string; links: [string, string][] }) {
   return (
     <div>
       <div className="text-[10px] uppercase tracking-[0.22em] text-[var(--mute)]">{title}</div>
       <ul className="mt-3 space-y-1.5">
         {links.map(([label, href]) => {
-          const isInternal = href.startsWith("/");
           return (
             <li key={label}>
-              {isInternal ? (
+              {isSpaRoute(href) ? (
                 <Link
                   to={href}
                   className="text-[var(--ink)]/85 transition-colors hover:text-[var(--signal)]"
