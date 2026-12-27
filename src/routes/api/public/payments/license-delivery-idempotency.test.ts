@@ -554,11 +554,12 @@ describe("durable license-delivery intent (webhook -> enqueue -> queue processor
   });
 });
 
-describe("SQL migration 20261223100000_email_durable_intent.sql (PGlite)", () => {
-  it("enforces partial unique indexes and rolls back pending intent when pgmq.send fails", async () => {
-    const db = new PGlite();
-    try {
-      await db.exec(`
+describe("Email intent migrations (PGlite)", () => {
+  let db: PGlite;
+
+  beforeEach(async () => {
+    db = new PGlite();
+    await db.exec(`
         DO $$ BEGIN
           IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
             CREATE ROLE service_role;
@@ -599,6 +600,14 @@ describe("SQL migration 20261223100000_email_durable_intent.sql (PGlite)", () =>
         CREATE TABLE pgmq.fail_flag (should_fail BOOLEAN NOT NULL DEFAULT FALSE);
         INSERT INTO pgmq.fail_flag (should_fail) VALUES (FALSE);
 
+        CREATE FUNCTION pgmq.delete(p_queue TEXT, p_id BIGINT)
+        RETURNS BOOLEAN LANGUAGE plpgsql AS $$
+        BEGIN
+          DELETE FROM pgmq.messages WHERE queue_name = p_queue AND msg_id = p_id;
+          RETURN FOUND;
+        END;
+        $$;
+
         CREATE FUNCTION pgmq.create(queue_name TEXT) RETURNS VOID LANGUAGE plpgsql AS $$
         BEGIN
           RETURN;
@@ -623,18 +632,31 @@ describe("SQL migration 20261223100000_email_durable_intent.sql (PGlite)", () =>
         $$;
       `);
 
-      const migrationPath = resolve(
-        process.cwd(),
-        "supabase/migrations/20261223100000_email_durable_intent.sql",
-      );
-      const migrationSql = readFileSync(migrationPath, "utf8");
-      await db.exec(migrationSql);
+    const migrationPath = resolve(
+      process.cwd(),
+      "supabase/migrations/20261223100000_email_durable_intent.sql",
+    );
+    const migrationSql = readFileSync(migrationPath, "utf8");
+    await db.exec(migrationSql);
 
-      // 1. Failed pgmq.send rolls back the pending intent row completely.
-      await db.exec(`UPDATE pgmq.fail_flag SET should_fail = TRUE;`);
-      await expect(
-        db.query(
-          `SELECT * FROM public.enqueue_email_with_intent(
+    await db.exec(`
+      CREATE VIEW pgmq.q_transactional_emails AS
+        SELECT payload AS message FROM pgmq.messages WHERE queue_name = 'transactional_emails';
+      CREATE VIEW pgmq.q_transactional_emails_dlq AS
+        SELECT payload AS message FROM pgmq.messages WHERE queue_name = 'transactional_emails_dlq';
+    `);
+  });
+
+  afterEach(async () => {
+    await db.close();
+  });
+
+  it("enforces partial unique indexes and rolls back pending intent when pgmq.send fails", async () => {
+    // 1. Failed pgmq.send rolls back the pending intent row completely.
+    await db.exec(`UPDATE pgmq.fail_flag SET should_fail = TRUE;`);
+    await expect(
+      db.query(
+        `SELECT * FROM public.enqueue_email_with_intent(
             'transactional_emails',
             '{"message_id":"m1"}'::jsonb,
             'm1',
@@ -642,22 +664,22 @@ describe("SQL migration 20261223100000_email_durable_intent.sql (PGlite)", () =>
             'buyer@example.test',
             'license-live-sub_sql_1'
           )`,
-        ),
-      ).rejects.toThrow(/simulated pgmq\.send failure/);
+      ),
+    ).rejects.toThrow(/simulated pgmq\.send failure/);
 
-      const afterFailPending = await db.query<{ count: string }>(
-        `SELECT count(*) FROM public.email_send_log WHERE idempotency_key = 'license-live-sub_sql_1'`,
-      );
-      expect(Number(afterFailPending.rows[0].count)).toBe(0);
+    const afterFailPending = await db.query<{ count: string }>(
+      `SELECT count(*) FROM public.email_send_log WHERE idempotency_key = 'license-live-sub_sql_1'`,
+    );
+    expect(Number(afterFailPending.rows[0].count)).toBe(0);
 
-      // 2. Retry succeeds and enqueues once.
-      await db.exec(`UPDATE pgmq.fail_flag SET should_fail = FALSE;`);
-      const first = await db.query<{
-        enqueued: boolean;
-        queue_msg_id: number | null;
-        existing_message_id: string | null;
-      }>(
-        `SELECT * FROM public.enqueue_email_with_intent(
+    // 2. Retry succeeds and enqueues once.
+    await db.exec(`UPDATE pgmq.fail_flag SET should_fail = FALSE;`);
+    const first = await db.query<{
+      enqueued: boolean;
+      queue_msg_id: number | null;
+      existing_message_id: string | null;
+    }>(
+      `SELECT * FROM public.enqueue_email_with_intent(
           'transactional_emails',
           '{"message_id":"m2"}'::jsonb,
           'm2',
@@ -665,19 +687,19 @@ describe("SQL migration 20261223100000_email_durable_intent.sql (PGlite)", () =>
           'buyer@example.test',
           'license-live-sub_sql_1'
         )`,
-      );
-      expect(first.rows[0]).toMatchObject({
-        enqueued: true,
-        existing_message_id: "m2",
-      });
+    );
+    expect(first.rows[0]).toMatchObject({
+      enqueued: true,
+      existing_message_id: "m2",
+    });
 
-      // 3. Replay with same (subscription, environment) key is skipped without enqueueing.
-      const replay = await db.query<{
-        enqueued: boolean;
-        queue_msg_id: number | null;
-        existing_message_id: string | null;
-      }>(
-        `SELECT * FROM public.enqueue_email_with_intent(
+    // 3. Replay with same (subscription, environment) key is skipped without enqueueing.
+    const replay = await db.query<{
+      enqueued: boolean;
+      queue_msg_id: number | null;
+      existing_message_id: string | null;
+    }>(
+      `SELECT * FROM public.enqueue_email_with_intent(
           'transactional_emails',
           '{"message_id":"m3"}'::jsonb,
           'm3',
@@ -685,16 +707,16 @@ describe("SQL migration 20261223100000_email_durable_intent.sql (PGlite)", () =>
           'buyer@example.test',
           'license-live-sub_sql_1'
         )`,
-      );
-      expect(replay.rows[0]).toEqual({
-        enqueued: false,
-        queue_msg_id: null,
-        existing_message_id: "m2",
-      });
+    );
+    expect(replay.rows[0]).toEqual({
+      enqueued: false,
+      queue_msg_id: null,
+      existing_message_id: "m2",
+    });
 
-      // 4. Different environment with same subscription id enqueues independently.
-      const sandbox = await db.query<{ enqueued: boolean }>(
-        `SELECT * FROM public.enqueue_email_with_intent(
+    // 4. Different environment with same subscription id enqueues independently.
+    const sandbox = await db.query<{ enqueued: boolean }>(
+      `SELECT * FROM public.enqueue_email_with_intent(
           'transactional_emails',
           '{"message_id":"m4"}'::jsonb,
           'm4',
@@ -702,25 +724,109 @@ describe("SQL migration 20261223100000_email_durable_intent.sql (PGlite)", () =>
           'buyer@example.test',
           'license-sandbox-sub_sql_1'
         )`,
-      );
-      expect(sandbox.rows[0].enqueued).toBe(true);
+    );
+    expect(sandbox.rows[0].enqueued).toBe(true);
 
-      const queueCount = await db.query<{ count: string }>(`SELECT count(*) FROM pgmq.messages`);
-      expect(Number(queueCount.rows[0].count)).toBe(2);
+    const queueCount = await db.query<{ count: string }>(`SELECT count(*) FROM pgmq.messages`);
+    expect(Number(queueCount.rows[0].count)).toBe(2);
 
-      // 5. Partial unique index allows one 'sent' alongside 'pending', and rejects a second 'sent'.
-      await db.exec(`
+    // 5. Partial unique index allows one 'sent' alongside 'pending', and rejects a second 'sent'.
+    await db.exec(`
         INSERT INTO public.email_send_log (message_id, template_name, recipient_email, status, idempotency_key)
         VALUES ('m2', 'license-delivery', 'buyer@example.test', 'sent', 'license-live-sub_sql_1');
       `);
-      await expect(
-        db.exec(`
+    await expect(
+      db.exec(`
           INSERT INTO public.email_send_log (message_id, template_name, recipient_email, status, idempotency_key)
           VALUES ('m5', 'license-delivery', 'buyer@example.test', 'sent', 'license-live-sub_sql_1');
         `),
-      ).rejects.toThrow(/idx_email_send_log_idempotency_sent_unique|duplicate key/);
-    } finally {
-      await db.close();
-    }
+    ).rejects.toThrow(/idx_email_send_log_idempotency_sent_unique|duplicate key/);
+  });
+
+  it("releases only dead-lettered intents and preserves sent and active deduplication", async () => {
+    const up = readFileSync(
+      "supabase/migrations/20261227091322_release_dead_letter_email_intent.sql",
+      "utf8",
+    );
+    const down = readFileSync(
+      "supabase/rollbacks/20261227091322_release_dead_letter_email_intent.down.sql",
+      "utf8",
+    );
+    const enqueue = async (id: string, key: string) => {
+      const result = await db.query(
+        `SELECT enqueued, existing_message_id FROM public.enqueue_email_with_intent(
+          'transactional_emails', jsonb_build_object('message_id', $1::text), $1,
+          'license-delivery', 'buyer@example.test', $2
+        )`,
+        [id, key],
+      );
+      return result.rows[0];
+    };
+    const move = (id: string) =>
+      db.query(
+        `SELECT public.move_to_dlq(queue_name, 'transactional_emails_dlq', msg_id, payload)
+         FROM pgmq.messages WHERE payload->>'message_id' = $1`,
+        [id],
+      );
+
+    // The old worker logged the attempt even when the move failed.
+    await db.exec(down);
+    await enqueue("old", "old-key");
+    await enqueue("active", "active-key");
+    await db.exec(`
+      INSERT INTO public.email_send_log (message_id, template_name, recipient_email, status)
+      VALUES ('old', 'license-delivery', 'buyer@example.test', 'dlq'),
+             ('active', 'license-delivery', 'buyer@example.test', 'dlq');
+    `);
+    await move("old");
+    await db.exec(up);
+    expect(await enqueue("old-retry", "old-key")).toMatchObject({ enqueued: true });
+    expect(await enqueue("duplicate", "active-key")).toEqual({
+      enqueued: false,
+      existing_message_id: "active",
+    });
+
+    await db.exec("UPDATE pgmq.fail_flag SET should_fail = TRUE");
+    await expect(move("active")).rejects.toThrow("simulated pgmq.send failure");
+    expect(await enqueue("duplicate", "active-key")).toMatchObject({ enqueued: false });
+    await db.exec("UPDATE pgmq.fail_flag SET should_fail = FALSE");
+    const original = await db.query<{ msg_id: number }>(
+      "SELECT msg_id FROM pgmq.messages WHERE payload->>'message_id' = 'active'",
+    );
+    await move("active");
+    expect(await enqueue("replacement", "active-key")).toMatchObject({ enqueued: true });
+
+    // A stale worker cannot release the replacement or create a second dead letter.
+    await db.query(
+      `SELECT public.move_to_dlq(
+        'transactional_emails', 'transactional_emails_dlq', $1, '{"message_id":"active"}'
+      )`,
+      [original.rows[0].msg_id],
+    );
+    expect(await enqueue("duplicate", "active-key")).toEqual({
+      enqueued: false,
+      existing_message_id: "replacement",
+    });
+    expect((await db.query("SELECT * FROM pgmq.q_transactional_emails_dlq")).rows).toHaveLength(2);
+
+    await db.exec(`
+      INSERT INTO public.email_send_log (message_id, template_name, recipient_email, status, idempotency_key)
+      VALUES ('replacement', 'license-delivery', 'buyer@example.test', 'sent', 'active-key');
+    `);
+    await move("replacement");
+    expect(
+      (await db.query("SELECT status FROM public.email_send_log WHERE message_id = 'replacement'"))
+        .rows,
+    ).toEqual(expect.arrayContaining([{ status: "sent" }, { status: "dlq" }]));
+    expect(await enqueue("duplicate", "active-key")).toEqual({
+      enqueued: false,
+      existing_message_id: "replacement",
+    });
+    await db.exec(down);
+    await db.exec(up);
+    expect(await enqueue("duplicate", "old-key")).toEqual({
+      enqueued: false,
+      existing_message_id: "old-retry",
+    });
   });
 });
