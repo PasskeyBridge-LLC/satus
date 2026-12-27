@@ -206,21 +206,31 @@ export async function runGenerate(
       // we have no parents, leave it null; otherwise we fail loudly because
       // a NOT NULL FK with no parent rows is a planning bug.
       for (const row of data.rows) {
+        const groups = new Map<string, typeof rowSchema.fkColumns>();
         for (const fk of rowSchema.fkColumns) {
+          const key = fk.constraintName
+            ? `${fk.refSchema}.${fk.refTable}.${fk.constraintName}`
+            : `${fk.column}.${fk.refSchema}.${fk.refTable}.${fk.refColumn}`;
+          const group = groups.get(key) ?? [];
+          group.push(fk);
+          groups.set(key, group);
+        }
+        for (const group of groups.values()) {
+          const fk = group[0]!;
           if (fk.refSchema !== table.schema) {
             // Parent lives in another schema and is not in this run set.
             continue;
           }
           if (fk.refTable === table.name) {
             // Self-reference: leave null (caller can wire up post-hoc).
-            row[fk.column] = null;
+            for (const member of group) row[member.column] = null;
             continue;
           }
           const parents = pkPool.get(fk.refTable);
           if (!parents || parents.length === 0) {
             const col = table.columns.find((c) => c.name === fk.column);
             if (col?.isNullable) {
-              row[fk.column] = null;
+              for (const member of group) row[member.column] = null;
             } else {
               throw new Error(
                 `No parent rows available for ${table.name}.${fk.column} -> ${fk.refTable}.${fk.refColumn}. ` +
@@ -229,20 +239,28 @@ export async function runGenerate(
             }
             continue;
           }
-          const parent = pickRandom(parents);
-          // A missing key means the parent's referenced column never made
-          // it into the pool. Historically this fell through to undefined,
-          // which the writer serialized to NULL — a nullable FK column then
-          // inserted silently unlinked and nobody found out. Fail instead.
-          if (!(fk.refColumn in parent)) {
-            throw new Error(
-              `Cannot resolve ${table.name}.${fk.column} -> ${fk.refTable}.${fk.refColumn}: ` +
-                `column "${fk.refColumn}" is absent from the seeded rows of ${fk.refTable} ` +
-                `(available: ${Object.keys(parent).join(", ") || "none"}). ` +
-                `This is a satus bug — please report the schema at https://satus.sh/support.`,
-            );
+          const compatible = parents.filter((candidate) =>
+            group.every((member) => {
+              if (!(member.column in row) || row[member.column] == null) return true;
+              return candidate[member.refColumn] === row[member.column];
+            }),
+          );
+          const parent = pickRandom(compatible.length > 0 ? compatible : parents);
+          for (const member of group) {
+            // A missing key means the parent's referenced column never made
+            // it into the pool. Historically this fell through to undefined,
+            // which the writer serialized to NULL — a nullable FK column then
+            // inserted silently unlinked and nobody found out. Fail instead.
+            if (!(member.refColumn in parent)) {
+              throw new Error(
+                `Cannot resolve ${table.name}.${member.column} -> ${member.refTable}.${member.refColumn}: ` +
+                  `column "${member.refColumn}" is absent from the seeded rows of ${member.refTable} ` +
+                  `(available: ${Object.keys(parent).join(", ") || "none"}). ` +
+                  `This is a satus bug — please report the schema at https://satus.sh/support.`,
+              );
+            }
+            row[member.column] = parent[member.refColumn];
           }
-          row[fk.column] = parent[fk.refColumn];
         }
       }
 
