@@ -64,7 +64,7 @@ export async function readCachedLicense(): Promise<LicenseResult | null> {
 
 async function writeCachedLicense(result: LicenseResult): Promise<void> {
   await mkdir(join(homedir(), CONFIG_DIR_NAME), { recursive: true });
-  await writeFile(cachePath(), JSON.stringify(result, null, 2), "utf8");
+  await writeFile(cachePath(), JSON.stringify(result, null, 2), { encoding: "utf8", mode: 0o600 });
 }
 
 export async function verifyLicense(
@@ -73,7 +73,7 @@ export async function verifyLicense(
 ): Promise<LicenseResult> {
   if (!opts.force) {
     const cached = await readCachedLicense();
-    if (cached && Date.now() - cached.cachedAt < LICENSE_CACHE_TTL_MS) {
+    if (cached && cached.key === key && Date.now() - cached.cachedAt < LICENSE_CACHE_TTL_MS) {
       return cached;
     }
   }
@@ -88,7 +88,7 @@ export async function verifyLicense(
     });
   } catch {
     const cached = await readCachedLicense();
-    if (cached) return cached;
+    if (!opts.force && cached && cached.key === key) return cached;
     return { valid: false, reason: "network_unavailable", cachedAt: Date.now() };
   }
 
@@ -97,7 +97,7 @@ export async function verifyLicense(
   // request itself is wrong (bad key, malformed JSON), so do NOT fall back.
   if (response.status >= 500 || response.status === 429) {
     const cached = await readCachedLicense();
-    if (cached) return cached;
+    if (!opts.force && cached && cached.key === key) return cached;
   }
 
   const body = (await response.json().catch(() => ({}))) as Partial<LicenseResult>;
@@ -137,7 +137,7 @@ export async function currentLicense(): Promise<LicenseStatus> {
     };
   }
 
-  const fresh = await verifyLicense(cached.key, { force: true });
+  const fresh = await verifyLicense(cached.key);
   if (Date.now() - fresh.cachedAt >= LICENSE_CACHE_TTL_MS) {
     // verifyLicense fell back to the stale cache: network error or 5xx.
     return {
