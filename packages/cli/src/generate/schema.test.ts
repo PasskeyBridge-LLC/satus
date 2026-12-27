@@ -117,8 +117,8 @@ describe("jsonTypeFor array udt_names", () => {
 describe("jsonTypeFor currently mapped scalars", () => {
   it("maps citext, json, and jsonb the same way as before", () => {
     expect(jsonTypeFor(col("email", "citext"))).toEqual({ type: "string" });
-    expect(jsonTypeFor(col("meta", "json"))).toEqual({ type: "object" });
-    expect(jsonTypeFor(col("meta", "jsonb"))).toEqual({ type: "object" });
+    expect(jsonTypeFor(col("meta", "json"))).toEqual({ type: "string", description: 'A JSON value encoded as a string, for example {"ok":true}.' });
+    expect(jsonTypeFor(col("meta", "jsonb"))).toEqual({ type: "string", description: 'A JSON value encoded as a string, for example {"ok":true}.' });
   });
 
   it("maps a domain column reported as int4, and attaches domain CHECKs to the schema description", () => {

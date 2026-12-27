@@ -152,9 +152,12 @@ function scalarJsonType(udt: string, col: Column): JsonType | null {
       return { type: "string", format: "date-time" };
     case "json":
     case "jsonb":
-      // Allow any JSON object. We keep it permissive because the column
-      // semantics are user-defined.
-      return { type: "object" };
+      // Strict structured-output schemas reject an open object. Ask for the
+      // JSON value encoded as a string; the writer stores that text as json.
+      return {
+        type: "string",
+        description: "A JSON value encoded as a string, for example {\"ok\":true}.",
+      };
     case "text":
     case "varchar":
     case "bpchar":
@@ -264,14 +267,20 @@ export function buildRowSchema(table: Table, batchSize: number): RowSchema {
     if (t.enum) node.enum = t.enum;
     // Cap string length to the column's declared max so the model does not
     // overshoot varchar(N). Falls back to a sane upper bound for unbounded text.
+    const jsonColumn = col.udtName === "json" || col.udtName === "jsonb";
     if (
-      node.type === "string" ||
-      (Array.isArray(node.type) && (node.type as string[]).includes("string"))
+      !jsonColumn &&
+      (node.type === "string" ||
+        (Array.isArray(node.type) && (node.type as string[]).includes("string")))
     ) {
       const max = col.charMaxLength ?? 280;
       node.maxLength = max;
     }
-    if (desc) node.description = desc;
+    if (t.description) {
+      node.description = desc ? `${t.description} ${desc}` : t.description;
+    } else if (desc) {
+      node.description = desc;
+    }
     properties[col.name] = node;
   }
 
