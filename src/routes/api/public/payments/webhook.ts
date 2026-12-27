@@ -32,6 +32,7 @@ import {
   type EnqueueTransactionalEmailInput,
 } from "@/lib/email-enqueue.server";
 import { notifyWebhookFailure } from "@/lib/webhook-alerts.server";
+import { methodNotAllowed } from "@/lib/method-not-allowed.server";
 
 /**
  * Two shapes, one handler.
@@ -589,6 +590,8 @@ async function handleChargeRefunded(charge: ChargePayload, env: StripeEnv) {
 export const Route = createFileRoute("/api/public/payments/webhook")({
   server: {
     handlers: {
+      ANY: async () => methodNotAllowed("POST"),
+
       POST: async ({ request }) => {
         // `?env=` is a hint, not a gate. It used to be required and checked
         // here, ahead of any authentication, which made a dashboard-managed
