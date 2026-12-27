@@ -46,34 +46,49 @@ export async function insertRows(
     return { inserted: 0, returnedPkRows: [] };
   }
 
-  const colSql = columnNames.map(quoteIdent).join(", ");
-  const colByName = new Map(table.columns.map((c) => [c.name, c]));
-  const placeholders: string[] = [];
-  const values: unknown[] = [];
-  let p = 1;
-  for (const row of rows) {
-    const tuple: string[] = [];
-    for (const c of columnNames) {
-      tuple.push(`$${p++}`);
-      values.push(serializeValue(row[c], colByName.get(c)));
-    }
-    placeholders.push("(" + tuple.join(", ") + ")");
-  }
-
   // Dedupe while preserving order: a referenced column is often also the PK.
   const returnCols = [...new Set([...table.primaryKey, ...alsoReturn])];
   const returning =
     returnCols.length > 0 ? " returning " + returnCols.map(quoteIdent).join(", ") : "";
+  const target = `${quoteIdent(table.schema)}.${quoteIdent(table.name)}`;
 
-  const sql =
-    `insert into ${quoteIdent(table.schema)}.${quoteIdent(table.name)} ` +
-    `(${colSql}) values ${placeholders.join(", ")}${returning}`;
+  if (columnNames.length === 0) {
+    let inserted = 0;
+    const returnedPkRows: Array<Record<string, unknown>> = [];
+    for (let i = 0; i < rows.length; i++) {
+      const result = await client.query(`insert into ${target} default values${returning}`);
+      inserted += result.rowCount ?? 0;
+      returnedPkRows.push(...(result.rows ?? []));
+    }
+    return { inserted, returnedPkRows };
+  }
 
-  const result = await client.query(sql, values);
-  return {
-    inserted: result.rowCount ?? 0,
-    returnedPkRows: result.rows ?? [],
-  };
+  const colSql = columnNames.map(quoteIdent).join(", ");
+  const colByName = new Map(table.columns.map((c) => [c.name, c]));
+  const chunkSize = Math.max(1, Math.floor(65535 / columnNames.length));
+  let inserted = 0;
+  const returnedPkRows: Array<Record<string, unknown>> = [];
+  for (let offset = 0; offset < rows.length; offset += chunkSize) {
+    const chunk = rows.slice(offset, offset + chunkSize);
+    const placeholders: string[] = [];
+    const values: unknown[] = [];
+    let p = 1;
+    for (const row of chunk) {
+      const tuple: string[] = [];
+      for (const c of columnNames) {
+        tuple.push(`$${p++}`);
+        values.push(serializeValue(row[c], colByName.get(c)));
+      }
+      placeholders.push("(" + tuple.join(", ") + ")");
+    }
+    const sql =
+      `insert into ${target} ` +
+      `(${colSql}) values ${placeholders.join(", ")}${returning}`;
+    const result = await client.query(sql, values);
+    inserted += result.rowCount ?? 0;
+    returnedPkRows.push(...(result.rows ?? []));
+  }
+  return { inserted, returnedPkRows };
 }
 
 /**
