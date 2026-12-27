@@ -121,7 +121,7 @@ export async function countUserRows(
     // more than CHUNK * (limit + 1) rows regardless of table size.
     const parts = chunk.map(
       (t) =>
-        `(select count(*) from (select 1 from ${quoteIdent(t.schema_name)}.${quoteIdent(
+        `(select count(*) from (select 1 from ONLY ${quoteIdent(t.schema_name)}.${quoteIdent(
           t.table_name,
         )} limit ${limit + 1}) s)`,
     );
