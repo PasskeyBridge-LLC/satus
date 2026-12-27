@@ -8,6 +8,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { TopBar, Footer } from "@/components/site/chrome";
+import {
+  submitUnsubscribe,
+  validateUnsubscribeToken,
+  type UnsubscribePageState,
+} from "@/lib/unsubscribe-client";
 
 const SITE_URL = "https://satus.sh";
 
@@ -24,38 +29,33 @@ export const Route = createFileRoute("/unsubscribe")({
 
 function UnsubscribePage() {
   const { token } = Route.useSearch();
-  const [state, setState] = useState<
-    "checking" | "ready" | "submitting" | "done" | "already" | "invalid"
-  >("checking");
+  const [state, setState] = useState<UnsubscribePageState>("checking");
+  const [checkAttempt, setCheckAttempt] = useState(0);
 
   useEffect(() => {
     if (!token) {
       setState("invalid");
       return;
     }
-    void fetch(`/email/unsubscribe?token=${encodeURIComponent(token)}`)
-      .then(async (r) => {
-        const body = await r.json().catch(() => ({}));
-        if (!r.ok) return setState("invalid");
-        if (body.valid === true) return setState("ready");
-        if (body.reason === "already_unsubscribed") return setState("already");
-        return setState("invalid");
-      })
-      .catch(() => setState("invalid"));
-  }, [token]);
+    let cancelled = false;
+    setState("checking");
+    void validateUnsubscribeToken(token).then((next) => {
+      if (!cancelled) setState(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, checkAttempt]);
 
   async function confirm() {
     if (!token) return;
     setState("submitting");
-    const r = await fetch("/email/unsubscribe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token }),
-    });
-    const body = await r.json().catch(() => ({}));
-    if (r.ok && body.success) return setState("done");
-    if (body.reason === "already_unsubscribed") return setState("already");
-    setState("invalid");
+    const next = await submitUnsubscribe(token);
+    setState(next);
+  }
+
+  function retryCheck() {
+    setCheckAttempt((n) => n + 1);
   }
 
   return (
@@ -74,7 +74,9 @@ function UnsubscribePage() {
               ? "already unsubscribed."
               : state === "invalid"
                 ? "invalid link."
-                : "confirm unsubscribe."}
+                : state === "error" || state === "check_error"
+                  ? "something went wrong."
+                  : "confirm unsubscribe."}
         </h1>
         <hr className="mt-6" />
 
@@ -88,15 +90,44 @@ function UnsubscribePage() {
           {state === "already" && "This address was previously unsubscribed. Nothing to do."}
           {state === "invalid" &&
             "This link is not valid or has expired. If you keep receiving unwanted mail, contact support@satus.sh."}
+          {state === "check_error" &&
+            "Could not validate this unsubscribe link right now. Please try again, or contact support@satus.sh."}
+          {state === "error" &&
+            "Could not process your unsubscribe request right now. Please try again, or contact support@satus.sh."}
         </p>
 
         {state === "ready" && (
           <div className="mt-8">
             <button
+              type="button"
               onClick={confirm}
               className="inline-flex h-10 items-center whitespace-nowrap bg-[var(--ink)] px-4 font-mono text-[11px] uppercase tracking-[0.18em] text-[var(--paper)] transition-colors hover:bg-[var(--signal)]"
             >
               confirm unsubscribe
+            </button>
+          </div>
+        )}
+
+        {state === "error" && (
+          <div className="mt-8">
+            <button
+              type="button"
+              onClick={confirm}
+              className="inline-flex h-10 items-center whitespace-nowrap bg-[var(--ink)] px-4 font-mono text-[11px] uppercase tracking-[0.18em] text-[var(--paper)] transition-colors hover:bg-[var(--signal)]"
+            >
+              try again
+            </button>
+          </div>
+        )}
+
+        {state === "check_error" && (
+          <div className="mt-8">
+            <button
+              type="button"
+              onClick={retryCheck}
+              className="inline-flex h-10 items-center whitespace-nowrap bg-[var(--ink)] px-4 font-mono text-[11px] uppercase tracking-[0.18em] text-[var(--paper)] transition-colors hover:bg-[var(--signal)]"
+            >
+              try again
             </button>
           </div>
         )}
