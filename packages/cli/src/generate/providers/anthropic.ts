@@ -185,6 +185,11 @@ export function createAnthropicProvider(opts: AnthropicProviderOptions): Provide
       }
 
       const payload = (await res.json()) as AnthropicMessagesResponse;
+      if (payload.stop_reason === "max_tokens") {
+        throw new Error(
+          "Anthropic stopped because the response hit max_tokens. Lower --batch-size and try again.",
+        );
+      }
 
       const toolUse = payload.content?.find(
         (b): b is { type: "tool_use"; name: string; input: unknown } =>
