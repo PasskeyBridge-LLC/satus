@@ -13,6 +13,7 @@
  *     would overshoot, we abort BEFORE committing. The transaction rolls
  *     back so the database is untouched.
  */
+import { writeSync } from "node:fs";
 import { Command } from "commander";
 import pc from "picocolors";
 import { Client } from "pg";
@@ -192,6 +193,12 @@ export function registerGenerate(program: Command): void {
           });
         }
         restoreStreams();
+        // A synchronous write waits for piped stdout to accept the bytes.
+        try {
+          writeSync(process.stdout.fd, "");
+        } catch {
+          // stdout may already be closed; still exit with the generate code.
+        }
         process.exit(code);
       }
       const errorMessageOf = (err: unknown): string =>
