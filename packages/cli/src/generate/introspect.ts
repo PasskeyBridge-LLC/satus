@@ -68,6 +68,8 @@ export interface ForeignKey {
   deferrable: boolean;
   /** DEFERRABLE INITIALLY DEFERRED. Implies deferrable=true. */
   initiallyDeferred: boolean;
+  /** Constraint name, used to keep composite foreign-key columns on one parent row. */
+  constraintName?: string;
 }
 
 export interface Table {
@@ -241,7 +243,8 @@ export const INTROSPECT_SQL = `
       coalesce(root_fcls.relname, fcls.relname) as ref_table,
       fatt.attname                              as ref_column,
       con.condeferrable                         as is_deferrable,
-      con.condeferred                           as is_initially_deferred
+      con.condeferred                           as is_initially_deferred,
+      con.conname                               as constraint_name
     from pg_constraint con
     join pg_class cls    on cls.oid = con.conrelid
     join pg_namespace ns on ns.oid = cls.relnamespace
@@ -265,7 +268,8 @@ export const INTROSPECT_SQL = `
     select
       table_name, column_name, ref_schema, ref_table, ref_column,
       bool_or(is_deferrable)         as is_deferrable,
-      bool_or(is_initially_deferred) as is_initially_deferred
+      bool_or(is_initially_deferred) as is_initially_deferred,
+      min(constraint_name)           as constraint_name
     from v_fks_raw
     group by table_name, column_name, ref_schema, ref_table, ref_column
   ),
@@ -335,6 +339,7 @@ export async function introspect(
       ref_column: string;
       is_deferrable: boolean;
       is_initially_deferred: boolean;
+      constraint_name: string | null;
     }>;
     uniques: Array<{ table_name: string; column_name: string }>;
   };
@@ -393,6 +398,7 @@ export async function introspect(
       refColumn: r.ref_column,
       deferrable: r.is_deferrable === true,
       initiallyDeferred: r.is_initially_deferred === true,
+      constraintName: r.constraint_name ?? undefined,
     });
   }
 

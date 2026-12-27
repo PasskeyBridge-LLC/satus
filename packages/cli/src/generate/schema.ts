@@ -300,8 +300,10 @@ export function buildRowSchema(table: Table, batchSize: number): RowSchema {
   };
 
   const insertColumns = [
-    ...modelColumns.map((c) => c.name),
-    ...table.foreignKeys.map((fk) => fk.column),
+    ...new Set([
+      ...modelColumns.map((c) => c.name),
+      ...table.foreignKeys.map((fk) => fk.column),
+    ]),
   ];
 
   return {
