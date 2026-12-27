@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { enqueueTransactionalEmail } from "@/lib/email-enqueue.server";
 import type { TemplateData } from "@/lib/email-templates/registry";
+import { methodNotAllowed } from "@/lib/method-not-allowed.server";
 
 function constantTimeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
@@ -12,6 +13,8 @@ function constantTimeEqual(a: string, b: string): boolean {
 export const Route = createFileRoute("/api/internal/email/transactional/send")({
   server: {
     handlers: {
+      ANY: async () => methodNotAllowed("POST"),
+
       POST: async ({ request }) => {
         const supabaseUrl = process.env.SUPABASE_URL || import.meta.env.VITE_SUPABASE_URL;
         const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;

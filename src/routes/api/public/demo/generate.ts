@@ -28,6 +28,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { rateLimitClientKey } from "@/lib/client-ip.server";
+import { methodNotAllowed } from "@/lib/method-not-allowed.server";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -155,6 +156,8 @@ export const Route = createFileRoute("/api/public/demo/generate")({
   server: {
     handlers: {
       OPTIONS: async () => new Response(null, { status: 204, headers: CORS }),
+
+      ANY: async () => methodNotAllowed("POST, OPTIONS", CORS),
 
       POST: async ({ request }) => {
         const apiKey = process.env.XAI_API_KEY;
