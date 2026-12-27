@@ -12,7 +12,9 @@
  *
  * Dedup: every Stripe webhook delivery carries the same `event.id` across
  * its retry attempts. We INSERT that id into `public.webhook_alerts_sent`
- * with the id as PRIMARY KEY; on conflict we skip sending. Result:
+ * with the id as PRIMARY KEY; on conflict we skip sending. If Resend
+ * returns non-2xx or throws after we claim the key, we delete that row so
+ * Stripe's next retry can still alert ops. Result:
  *   - one failing event => one email, regardless of how many times Stripe
  *     retries it,
  *   - N distinct failing events => N emails (you want to see the scope),
@@ -57,17 +59,19 @@ export interface WebhookFailureArgs {
   error: unknown;
 }
 
+type ClaimResult = "claimed" | "duplicate" | "db_error";
+
 /**
- * Best-effort: try to claim the dedup row. Returns true if this caller
- * "owns" sending the alert, false if another retry already did.
- * Swallows DB errors so we degrade to "alert anyway" rather than "stay silent".
+ * Best-effort: try to claim the dedup row. Returns "claimed" if this caller
+ * inserted the row, "duplicate" if another retry already did, or "db_error"
+ * if the DB failed (so we degrade to "alert anyway" rather than "stay silent").
  */
 async function claimDedupKey(args: {
   eventId: string;
   eventType: string;
   environment: string;
   errorMessage: string;
-}): Promise<boolean> {
+}): Promise<ClaimResult> {
   try {
     const { error } = await supabaseAdmin.from("webhook_alerts_sent").insert({
       event_id: args.eventId,
@@ -76,19 +80,38 @@ async function claimDedupKey(args: {
       error_message: args.errorMessage,
     });
 
-    if (!error) return true;
+    if (!error) return "claimed";
 
     // 23505 = unique_violation = a previous attempt already inserted.
     // Anything else is unexpected; log it and fall through to "alert
     // anyway" so we don't silently lose the signal.
     const code = (error as { code?: string }).code;
-    if (code === "23505") return false;
+    if (code === "23505") return "duplicate";
 
     console.error("[webhook-alerts] dedup insert failed, will alert anyway", error);
-    return true;
+    return "db_error";
   } catch (err) {
     console.error("[webhook-alerts] dedup threw, will alert anyway", err);
-    return true;
+    return "db_error";
+  }
+}
+
+/**
+ * Best-effort: release a claimed dedup row when Resend delivery fails so
+ * Stripe's next retry can alert ops. Never throws.
+ */
+async function releaseDedupKey(eventId: string): Promise<void> {
+  try {
+    const { error } = await supabaseAdmin
+      .from("webhook_alerts_sent")
+      .delete()
+      .eq("event_id", eventId);
+
+    if (error) {
+      console.error("[webhook-alerts] dedup release failed", error);
+    }
+  } catch (err) {
+    console.error("[webhook-alerts] dedup release threw", err);
   }
 }
 
@@ -152,6 +175,7 @@ function renderEmail(args: WebhookFailureArgs & { dedupKey: string }) {
  * to keep its own response code intact so Stripe retries correctly.
  */
 export async function notifyWebhookFailure(args: WebhookFailureArgs): Promise<void> {
+  let claimedDedupKey: string | null = null;
   try {
     const resendKey = process.env.RESEND_API_KEY;
     if (!resendKey) {
@@ -167,13 +191,16 @@ export async function notifyWebhookFailure(args: WebhookFailureArgs): Promise<vo
 
     const errorMessage = toMessage(args.error).slice(0, 1900);
 
-    const owned = await claimDedupKey({
+    const claim = await claimDedupKey({
       eventId: dedupKey,
       eventType: args.eventType,
       environment: args.environment,
       errorMessage,
     });
-    if (!owned) return; // already alerted on this event
+    if (claim === "duplicate") return; // already alerted on this event
+    if (claim === "claimed") {
+      claimedDedupKey = dedupKey;
+    }
 
     const { subject, text } = renderEmail({ ...args, dedupKey });
 
@@ -194,9 +221,16 @@ export async function notifyWebhookFailure(args: WebhookFailureArgs): Promise<vo
     if (!res.ok) {
       const body = await res.text().catch(() => "");
       console.error("[webhook-alerts] resend non-2xx", res.status, body.slice(0, 500));
+      if (claimedDedupKey) {
+        await releaseDedupKey(claimedDedupKey);
+        claimedDedupKey = null;
+      }
     }
   } catch (err) {
     // Never let alerting throw into the webhook response path.
     console.error("[webhook-alerts] unexpected failure", err);
+    if (claimedDedupKey) {
+      await releaseDedupKey(claimedDedupKey);
+    }
   }
 }
