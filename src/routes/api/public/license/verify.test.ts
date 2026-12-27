@@ -75,6 +75,32 @@ describe("verify header", () => {
   });
 });
 
+describe("E2E health monitor license", () => {
+  it.each([
+    "supabase/migrations/20260805102830_licenses_e2e_demo_runs_baseline.sql",
+    "supabase/migrations/20260526123932_9853742c-43a3-49b8-b4a8-48dd9ea27981.sql",
+  ])("accepts the health hook key seeded by %s", async (migration) => {
+    const hook = readFileSync(new URL("../hooks/e2e-health.ts", import.meta.url), "utf8");
+    const testKey = hook.match(/const TEST_KEY = "([^"]+)"/)?.[1];
+    const sql = readFileSync(migration, "utf8");
+    const seededKey = sql.match(
+      /INSERT INTO public\.licenses\s*\([^)]*\)\s*VALUES\s*\(\s*'([^']+)'/,
+    )?.[1];
+
+    expect(seededKey).toBeDefined();
+    row.current = {
+      plan: "monitor",
+      status: "active",
+      current_period_end: null,
+      revoked_at: null,
+    };
+    const res = await post(seededKey);
+    expect(res.status).toBe(200);
+    expect(seededKey).toBe(testKey);
+    expect(await res.json()).toMatchObject({ valid: true, plan: "monitor" });
+  });
+});
+
 describe("verify grace behaviour", () => {
   it("accepts past_due while the period has not ended", async () => {
     row.current = {

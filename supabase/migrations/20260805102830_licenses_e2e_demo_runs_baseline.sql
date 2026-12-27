@@ -66,7 +66,7 @@ INSERT INTO public.licenses (
   license_key, email, stripe_customer_id, stripe_subscription_id,
   plan, status, environment
 ) VALUES (
-  'satus_test_e2e0000000000000000000000000000',
+  'satus_test_e2e0e2e0e2e0e2e0e2e0e2e0e2e0e2e0',
   'e2e+monitor@satus.sh',
   'cus_e2e_monitor',
   'sub_e2e_monitor',
