@@ -90,6 +90,9 @@ export function serializeValue(v: unknown, col?: Column): unknown {
     const elem = elementUdtName(col);
     return v.map((el) => serializeArrayElement(el, elem));
   }
+  if (v instanceof Date || Buffer.isBuffer(v) || v instanceof Uint8Array) {
+    return v;
+  }
   if (v !== null && typeof v === "object") {
     return JSON.stringify(v);
   }
@@ -104,6 +107,9 @@ function serializeArrayElement(el: unknown, elementUdt: string): unknown {
   }
   if (elementUdt === "json" || elementUdt === "jsonb") {
     return typeof el === "string" ? el : JSON.stringify(el);
+  }
+  if (el instanceof Date || Buffer.isBuffer(el) || el instanceof Uint8Array) {
+    return el;
   }
   if (typeof el === "object") {
     return JSON.stringify(el);
