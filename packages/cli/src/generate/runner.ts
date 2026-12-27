@@ -161,7 +161,12 @@ export async function runGenerate(
     const allRows: Array<Record<string, unknown>> = [];
     let batchIndex = 0;
 
-    for (let produced = 0; produced < remaining;) {
+    const modelColumns = buildRowSchema(table, 1).modelColumns;
+    if (modelColumns.length === 0) {
+      for (let i = 0; i < remaining; i++) allRows.push({});
+    }
+
+    for (let produced = 0; modelColumns.length > 0 && produced < remaining;) {
       const thisBatch = Math.min(opts.batchSize, remaining - produced);
       const rowSchema = buildRowSchema(table, thisBatch);
 
