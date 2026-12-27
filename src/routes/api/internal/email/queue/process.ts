@@ -5,8 +5,7 @@ import { createFileRoute } from "@tanstack/react-router";
 /**
  * The Supabase client this route uses, on the default (untyped) schema. It
  * is deliberately not `SupabaseClient<Database>`: the queue lives in pgmq and
- * is reached through `read_email_batch` / `delete_email_message` RPCs that
- * the generated schema types do not describe.
+ * is reached through `read_email_batch` / `delete_email` RPCs.
  *
  * The wrapper exists so `EmailQueueClient` can be read off a non-generic
  * function. `ReturnType<typeof createClient>` would resolve the type
@@ -211,50 +210,43 @@ async function handleQueueProcess(request: Request) {
 
     if (!messages?.length) continue;
 
-    // Retry budget is based on real send failures, not pgmq read_ct.
-    const messageIds = Array.from(
-      new Set(
-        messages
-          .map((msg: QueuedEmail) =>
-            msg?.message?.message_id && typeof msg.message.message_id === "string"
-              ? msg.message.message_id
-              : null,
-          )
-          .filter((id: string | null): id is string => Boolean(id)),
-      ),
-    );
+    // Legacy payloads lack a message ID. Scope their failure history to the
+    // queue row because pgmq counts every read, including throttled attempts.
+    const retryIds = messages.map((msg: QueuedEmail) => {
+      const id = msg.message?.message_id;
+      return typeof id === "string" && id ? id : `pgmq:${queue}:${msg.msg_id}`;
+    });
+    const messageIds = Array.from(new Set(retryIds));
     const failedAttemptsByMessageId = new Map<string, number>();
-    if (messageIds.length > 0) {
-      const { data: failedRows, error: failedRowsError } = await supabase
-        .from("email_send_log")
-        .select("message_id")
-        .in("message_id", messageIds)
-        .eq("status", "failed");
+    const { data: failedRows, error: failedRowsError } = await supabase
+      .from("email_send_log")
+      .select("message_id, error_message")
+      .in("message_id", messageIds)
+      .eq("status", "failed");
 
-      if (failedRowsError) {
-        console.error("Failed to load failed-attempt counters", {
-          queue,
-          error: failedRowsError,
-        });
-      } else {
-        for (const row of failedRows ?? []) {
-          const messageId = row?.message_id;
-          if (typeof messageId !== "string" || !messageId) continue;
-          failedAttemptsByMessageId.set(
-            messageId,
-            (failedAttemptsByMessageId.get(messageId) ?? 0) + 1,
-          );
-        }
+    if (failedRowsError) {
+      console.error("Failed to load failed-attempt counters", {
+        queue,
+        error: failedRowsError,
+      });
+    } else {
+      for (const row of failedRows ?? []) {
+        // Older workers logged Resend throttles as failures.
+        if (row.error_message?.startsWith("Resend API error 429:")) continue;
+        const messageId = row?.message_id;
+        if (typeof messageId !== "string" || !messageId) continue;
+        failedAttemptsByMessageId.set(
+          messageId,
+          (failedAttemptsByMessageId.get(messageId) ?? 0) + 1,
+        );
       }
     }
 
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i];
       const payload = msg.message;
-      const failedAttempts =
-        payload?.message_id && typeof payload.message_id === "string"
-          ? (failedAttemptsByMessageId.get(payload.message_id) ?? 0)
-          : (msg.read_ct ?? 0);
+      const retryId = retryIds[i];
+      const failedAttempts = failedAttemptsByMessageId.get(retryId) ?? 0;
 
       // Drop expired messages (TTL exceeded).
       // Prefer payload.queued_at when present; fall back to PGMQ's enqueued_at
@@ -418,23 +410,7 @@ async function handleQueueProcess(request: Request) {
         if (!revoked) totalProcessed++;
       } catch (error) {
         const errorMsg = error instanceof Error ? error.message : String(error);
-        console.error("Email send failed", {
-          queue,
-          msg_id: msg.msg_id,
-          read_ct: msg.read_ct,
-          failed_attempts: failedAttempts,
-          error: errorMsg,
-        });
-
         if (isRateLimited(error)) {
-          await supabase.from("email_send_log").insert({
-            message_id: payload.message_id,
-            template_name: payload.label || queue,
-            recipient_email: payload.to,
-            status: "failed",
-            error_message: errorMsg.slice(0, 1000),
-          });
-
           const retryAfterSecs = getRetryAfterSeconds(error);
           await supabase
             .from("email_send_state")
@@ -448,6 +424,14 @@ async function handleQueueProcess(request: Request) {
           return Response.json({ processed: totalProcessed, stopped: "rate_limited" });
         }
 
+        console.error("Email send failed", {
+          queue,
+          msg_id: msg.msg_id,
+          read_ct: msg.read_ct,
+          failed_attempts: failedAttempts,
+          error: errorMsg,
+        });
+
         // 403s are permanent configuration or authorization failures for this
         // message, so move straight to DLQ and stop processing the rest of the batch.
         if (isForbidden(error)) {
@@ -457,15 +441,13 @@ async function handleQueueProcess(request: Request) {
 
         // Log non-429 failures to track real retry attempts.
         await supabase.from("email_send_log").insert({
-          message_id: payload.message_id,
+          message_id: retryId,
           template_name: payload.label || queue,
           recipient_email: payload.to,
           status: "failed",
           error_message: errorMsg.slice(0, 1000),
         });
-        if (payload?.message_id && typeof payload.message_id === "string") {
-          failedAttemptsByMessageId.set(payload.message_id, failedAttempts + 1);
-        }
+        failedAttemptsByMessageId.set(retryId, failedAttempts + 1);
 
         // Non-429 errors: message stays invisible until VT expires, then retried
       }
