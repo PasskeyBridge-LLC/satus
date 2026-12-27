@@ -26,7 +26,11 @@ describe("waitlist-confirmation email template", () => {
     expect(html).toContain("npm i -g @passkeybridge/satus");
     expect(html).toContain("https://satus.sh/quickstart");
     expect(html).toContain("https://satus.sh/pricing");
-    expect(html).toContain("one email when the");
+    if (tier === "team") {
+      expect(html).toContain("one email when the");
+    } else {
+      expect(html).toContain("this note is only a confirmation");
+    }
     expect(html).toContain("nothing else");
     expect(html).toContain("marketing list");
     expect(html).toContain("PasskeyBridge LLC");
@@ -35,5 +39,12 @@ describe("waitlist-confirmation email template", () => {
     expect(text).toContain(`${label} waitlist`);
     expect(text).toContain("https://satus.sh/quickstart");
     expect(text).toContain("https://satus.sh/pricing");
+    if (tier === "pro") {
+      expect(html).not.toMatch(/ships|when it opens/i);
+      expect(text).not.toMatch(/ships|when it opens/i);
+      expect(text).toMatch(/pro is live today/i);
+    } else {
+      expect(text).toContain("when the Team tier ships");
+    }
   });
 });

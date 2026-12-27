@@ -22,6 +22,7 @@ import crypto from "node:crypto";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { UNKNOWN_CLIENT_IP_KEY, getTrustedClientIp, hashClientIp } from "@/lib/client-ip.server";
 import { enqueueTransactionalEmail } from "@/lib/email-enqueue.server";
+import { waitlistEmail } from "@/lib/waitlist-email";
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -37,7 +38,7 @@ const json = (status: number, body: unknown) =>
   });
 
 const Payload = z.object({
-  email: z.string().trim().toLowerCase().min(5).max(254).pipe(z.email()),
+  email: waitlistEmail,
   tier: z.enum(["pro", "team"]),
   note: z.string().trim().max(500).optional(),
   source: z.string().trim().max(64).optional(),
