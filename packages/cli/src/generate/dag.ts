@@ -101,6 +101,56 @@ function kahn(
   return { order, unresolved };
 }
 
+
+function stronglyConnected(
+  nodes: Set<string>,
+  edges: Edge[],
+): { id: Map<string, number>; size: Map<number, number> } {
+  const adj = new Map<string, string[]>();
+  for (const n of nodes) adj.set(n, []);
+  for (const e of edges) {
+    if (!nodes.has(e.from) || !nodes.has(e.to)) continue;
+    adj.get(e.from)!.push(e.to);
+  }
+  let index = 0;
+  const indices = new Map<string, number>();
+  const low = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  const id = new Map<string, number>();
+  const size = new Map<number, number>();
+  let comp = 0;
+  const visit = (v: string) => {
+    indices.set(v, index);
+    low.set(v, index);
+    index += 1;
+    stack.push(v);
+    onStack.add(v);
+    for (const w of adj.get(v) ?? []) {
+      if (!indices.has(w)) {
+        visit(w);
+        low.set(v, Math.min(low.get(v)!, low.get(w)!));
+      } else if (onStack.has(w)) {
+        low.set(v, Math.min(low.get(v)!, indices.get(w)!));
+      }
+    }
+    if (low.get(v) === indices.get(v)) {
+      let count = 0;
+      while (stack.length > 0) {
+        const w = stack.pop()!;
+        onStack.delete(w);
+        id.set(w, comp);
+        count += 1;
+        if (w === v) break;
+      }
+      size.set(comp, count);
+      comp += 1;
+    }
+  };
+  for (const n of [...nodes].sort()) if (!indices.has(n)) visit(n);
+  return { id, size };
+}
+
 export function topoSort(tables: Table[]): SortResult {
   const { byName, edges } = buildEdges(tables);
   let workingEdges = edges;
@@ -108,7 +158,7 @@ export function topoSort(tables: Table[]): SortResult {
 
   // Up to N rounds: each round either completes the sort or removes one
   // nullable back-edge from a remaining SCC and retries.
-  const maxRounds = tables.length + 1;
+  const maxRounds = edges.length + 1;
   for (let round = 0; round < maxRounds; round++) {
     const { order, unresolved } = kahn(tables, workingEdges, byName);
     if (unresolved.size === 0) {
@@ -116,8 +166,14 @@ export function topoSort(tables: Table[]): SortResult {
     }
     // Find a nullable edge fully inside the unresolved set. Prefer
     // deterministic choice: alphabetical by "to.column".
+    const scc = stronglyConnected(unresolved, workingEdges);
     const candidates = workingEdges
-      .filter((e) => unresolved.has(e.from) && unresolved.has(e.to) && e.nullable)
+      .filter((e) => {
+        if (!unresolved.has(e.from) || !unresolved.has(e.to) || !e.nullable) return false;
+        const a = scc.id.get(e.from);
+        const b = scc.id.get(e.to);
+        return a !== undefined && a === b && (scc.size.get(a) ?? 0) > 1;
+      })
       .sort((a, b) => (a.to + "." + a.column).localeCompare(b.to + "." + b.column));
     if (candidates.length === 0) {
       // No way to break the cycle without violating NOT NULL.
