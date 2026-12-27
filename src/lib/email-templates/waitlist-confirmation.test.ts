@@ -35,5 +35,12 @@ describe("waitlist-confirmation email template", () => {
     expect(text).toContain(`${label} waitlist`);
     expect(text).toContain("https://satus.sh/quickstart");
     expect(text).toContain("https://satus.sh/pricing");
+    if (tier === "pro") {
+      expect(html).not.toMatch(/ships|when it opens/i);
+      expect(text).not.toMatch(/ships|when it opens/i);
+      expect(text).toMatch(/pro is live today/i);
+    } else {
+      expect(text).toContain("when the Team tier ships");
+    }
   });
 });

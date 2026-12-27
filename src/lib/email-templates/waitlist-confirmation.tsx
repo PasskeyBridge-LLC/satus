@@ -3,8 +3,7 @@
  *
  * Sent once when a new (email, tier) row is inserted into `waitlist_signups`.
  * Confirms the requested tier, points to the free-tier quickstart and Pro,
- * and reiterates the pricing-page promise: one email when the tier ships,
- * nothing else, and no marketing list.
+ * and reiterates the pricing-page promise for Team signups.
  *
  * Visual system mirrors license-delivery: Swiss-Red on paper.
  */
@@ -38,12 +37,14 @@ function formatTier(tier?: string): "Pro" | "Team" {
 
 const WaitlistConfirmationEmail = ({ tier = "team" }: WaitlistConfirmationProps) => {
   const tierLabel = formatTier(tier);
+  const isTeam = tierLabel === "Team";
 
   return (
     <Html lang="en" dir="ltr">
       <Head />
       <Preview>
-        You&rsquo;re on the {SITE_NAME} {tierLabel} waitlist. One email when it ships; nothing else.
+        You&rsquo;re on the {SITE_NAME} {tierLabel} waitlist.{" "}
+        {isTeam ? "One email when it ships. Nothing else." : "Pro is live today."}
       </Preview>
       <Body style={main}>
         <Container style={container}>
@@ -67,9 +68,10 @@ const WaitlistConfirmationEmail = ({ tier = "team" }: WaitlistConfirmationProps)
           <Hr style={hr} />
 
           <Text style={paragraph}>
-            We recorded your address for the {SITE_NAME} {tierLabel} waitlist. You will receive one
-            email when the {tierLabel} tier ships and nothing else—you have not been added to any
-            marketing list.
+            We recorded your address for the {SITE_NAME} {tierLabel} waitlist.{" "}
+            {isTeam ? "You will receive" : "We send"} one email when the{" "}
+            {isTeam ? "Team tier ships" : "signup is recorded"} and nothing else—you have not been
+            added to any marketing list.
           </Text>
 
           <Section style={metaTable}>
@@ -79,7 +81,9 @@ const WaitlistConfirmationEmail = ({ tier = "team" }: WaitlistConfirmationProps)
             </Text>
             <Text style={metaRow}>
               <span style={metaKey}>cadence</span>
-              <span style={metaValue}>one email when it ships</span>
+              <span style={metaValue}>
+                {isTeam ? "one email when it ships" : "confirmation only"}
+              </span>
             </Text>
           </Section>
 

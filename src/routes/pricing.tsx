@@ -7,6 +7,7 @@
  */
 
 import { createFileRoute } from "@tanstack/react-router";
+import { useState } from "react";
 import { PageShell } from "@/components/site/chrome";
 import { Prose, Section, type SectionMeta } from "@/components/site/primitives";
 import { WaitlistForm } from "@/components/site/WaitlistForm";
@@ -148,6 +149,8 @@ export const Route = createFileRoute("/pricing")({
 });
 
 function PricingPage() {
+  const [tier, setTier] = useState<"pro" | "team">("team");
+
   return (
     <PageShell sections={SECTIONS} currentPath="/pricing">
       <Section
@@ -228,6 +231,7 @@ function PricingPage() {
                   >
                     <a
                       href={t.href}
+                      onClick={t.id === "team" ? () => setTier("team") : undefined}
                       className={`inline-flex h-9 items-center whitespace-nowrap px-3 text-[11px] uppercase tracking-[0.16em] transition-colors ${
                         t.primary
                           ? "bg-[var(--ink)] text-[var(--paper)] hover:bg-[var(--signal)]"
@@ -256,11 +260,11 @@ function PricingPage() {
         <Prose>
           <p>
             Pro is live, billable on the card above. Team opens when ten organizations have asked
-            for it. Drop your email, pick the tier, and that&rsquo;s the entire ceremony. One email
-            when your tier ships; nothing else.
+            for it. Pick a tier and enter your email. If you join the Team waitlist, we&rsquo;ll
+            send one email when Team ships.
           </p>
         </Prose>
-        <WaitlistForm />
+        <WaitlistForm tier={tier} onTierChange={setTier} />
       </Section>
 
       <Section id="faq" n="06" label="FAQ" title={<>questions we get before the receipt.</>}>

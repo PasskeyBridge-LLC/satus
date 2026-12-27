@@ -12,12 +12,19 @@
 
 import { useState, type FormEvent } from "react";
 import { track } from "@vercel/analytics";
+import { waitlistEmail } from "@/lib/waitlist-email";
 
 type Tier = "pro" | "team";
-type Status = "idle" | "submitting" | "ok" | "dup" | "error" | "rate_limited";
+type Status =
+  "idle" | "submitting" | "ok_pro" | "ok_team" | "invalid_email" | "error" | "rate_limited";
 
-export function WaitlistForm({ defaultTier = "pro" }: { defaultTier?: Tier }) {
-  const [tier, setTier] = useState<Tier>(defaultTier);
+export function WaitlistForm({
+  tier,
+  onTierChange,
+}: {
+  tier: Tier;
+  onTierChange: (tier: Tier) => void;
+}) {
   const [email, setEmail] = useState("");
   const [note, setNote] = useState("");
   const [status, setStatus] = useState<Status>("idle");
@@ -25,6 +32,7 @@ export function WaitlistForm({ defaultTier = "pro" }: { defaultTier?: Tier }) {
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (status === "submitting") return;
+    if (!waitlistEmail.safeParse(email).success) return setStatus("invalid_email");
     setStatus("submitting");
 
     try {
@@ -43,7 +51,7 @@ export function WaitlistForm({ defaultTier = "pro" }: { defaultTier?: Tier }) {
       if (!res.ok) return setStatus("error");
 
       // The route is idempotent on (email, tier); treat 200 as success.
-      setStatus("ok");
+      setStatus(tier === "team" ? "ok_team" : "ok_pro");
       setEmail("");
       setNote("");
       track("waitlist_signup", { tier });
@@ -72,7 +80,7 @@ export function WaitlistForm({ defaultTier = "pro" }: { defaultTier?: Tier }) {
                 <button
                   key={t}
                   type="button"
-                  onClick={() => setTier(t)}
+                  onClick={() => onTierChange(t)}
                   aria-pressed={active}
                   className={`flex-1 py-2 font-mono text-[12px] uppercase tracking-[0.18em] transition-colors ${
                     active
@@ -97,12 +105,16 @@ export function WaitlistForm({ defaultTier = "pro" }: { defaultTier?: Tier }) {
           <input
             id="waitlist-email"
             type="email"
+            aria-invalid={status === "invalid_email"}
             required
             autoComplete="email"
             inputMode="email"
             maxLength={254}
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              setEmail(e.target.value);
+              if (status === "invalid_email") setStatus("idle");
+            }}
             placeholder="you@company.com"
             className="mt-2 block w-full border border-[var(--ink)] bg-transparent px-3 py-2 font-mono text-[14px] text-[var(--ink)] placeholder:text-[var(--mute)] focus:outline-none"
           />
@@ -134,16 +146,20 @@ export function WaitlistForm({ defaultTier = "pro" }: { defaultTier?: Tier }) {
             {submitting ? "submitting…" : "join waitlist"}
           </button>
           <p className="font-mono text-[11px] text-[var(--mute)]">
-            no marketing email · one note when the tier opens
+            no marketing email ·{" "}
+            {tier === "team" ? "one note when team opens" : "pro is live today"}
           </p>
         </div>
 
         <p role="status" aria-live="polite" className="min-h-[1.25rem] font-mono text-[12px]">
-          {status === "ok" && (
+          {(status === "ok_team" || status === "ok_pro") && (
             <span className="text-[var(--ink)]">
-              <span className="text-[var(--signal)]">●</span> recorded. you&rsquo;ll hear from us
-              when {tier} opens.
+              <span className="text-[var(--signal)]">●</span> recorded.{" "}
+              {status === "ok_team" ? "you’ll hear from us when team opens." : "pro is live today."}
             </span>
+          )}
+          {status === "invalid_email" && (
+            <span className="text-[var(--signal)]">● please enter a valid email address.</span>
           )}
           {status === "rate_limited" && (
             <span className="text-[var(--signal)]">

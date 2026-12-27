@@ -109,6 +109,17 @@ describe("waitlistConfirmationIdempotencyKey", () => {
 });
 
 describe("POST /api/public/waitlist", () => {
+  it.each(["", "  ", "bad", "a@b"])("rejects invalid email %j before signup", async (email) => {
+    const res = await waitlistPostHandler()({
+      request: makePostRequest({ email, tier: "team" }),
+    });
+
+    expect(res.status).toBe(400);
+    expect((await res.json()).issues.email).toBeDefined();
+    expect(insertedPayloads).toHaveLength(0);
+    expect(enqueueMock).not.toHaveBeenCalled();
+  });
+
   it("enqueues exactly one confirmation email on a new insert", async () => {
     const res = await waitlistPostHandler()({
       request: makePostRequest({
