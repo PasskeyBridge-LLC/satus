@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { PGlite } from "@electric-sql/pglite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Route } from "./process";
 import { Route as SendRoute } from "../transactional/send";
@@ -38,6 +40,55 @@ function handlers(): { GET?: RouteHandler; POST?: RouteHandler } {
   ).options?.server?.handlers;
   if (!found) throw new Error("queue/process handlers are not registered");
   return found;
+}
+
+function mockQueue(readBatch: () => unknown[]) {
+  vi.stubEnv("RESEND_API_KEY", "fixture-resend-key");
+  vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "fixture-service-role");
+  vi.stubEnv("VITE_SUPABASE_URL", "http://localhost:54321");
+  const log: { status: string; message_id: string; error_message?: string }[] = [];
+  const rpc = vi.fn((name: string, args: { queue_name: string }) => ({
+    data:
+      name === "read_email_batch" && args.queue_name === "transactional_emails" ? readBatch() : [],
+    error: null,
+  }));
+  const update = vi.fn();
+  const from = () => {
+    const chain = {
+      select: () => chain,
+      eq: () => chain,
+      in: (_column: string, ids: string[]) => ({
+        eq: (_column: string, status: string) => ({
+          data: log.filter((row) => row.status === status && ids.includes(row.message_id)),
+          error: null,
+        }),
+      }),
+      single: () => ({ data: null }),
+      maybeSingle: () => ({ data: null, error: null }),
+      insert: (row: (typeof log)[number]) => {
+        log.push(row);
+        return { error: null };
+      },
+      update: (row: unknown) => {
+        update(row);
+        return chain;
+      },
+    };
+    return chain;
+  };
+  createClient.mockReturnValue({ rpc, from });
+  const run = async () => {
+    const response = await handlers().POST!({
+      request: new Request("http://localhost/api/internal/email/queue/process", {
+        method: "POST",
+        headers: { Authorization: "Bearer fixture-service-role" },
+      }),
+      params: {},
+    });
+    return response.json();
+  };
+
+  return { run, rpc, log, update };
 }
 
 describe("process-email-queue endpoint", () => {
@@ -322,6 +373,111 @@ describe("process-email-queue endpoint", () => {
       expect.objectContaining({ status: "sent", idempotency_key: idempotencyKey }),
     );
     expect(queue).toHaveLength(0);
+  });
+
+  it.each(["msg_retry", undefined])(
+    "preserves the retry budget through repeated throttles (message_id: %s)",
+    async (message_id) => {
+      const message = { message_id, to: "buyer@example.test", subject: "Order", text: "Order" };
+      let read_ct = 0;
+      const { run, rpc, log, update } = mockQueue(() => [
+        { msg_id: 42, read_ct: ++read_ct, message },
+      ]);
+      const resend = vi.fn(
+        () => new Response(null, { status: 429, headers: { "Retry-After": "30" } }),
+      );
+      vi.stubGlobal("fetch", resend);
+      for (let i = 0; i < 5; i++) {
+        expect(await run()).toEqual({ processed: 0, stopped: "rate_limited" });
+      }
+      expect(update).toHaveBeenCalledTimes(5);
+      expect(log.filter((row) => row.status === "failed")).toHaveLength(0);
+      expect(rpc).not.toHaveBeenCalledWith("move_to_dlq", expect.anything());
+
+      // Simulate a throttle logged by a previous worker.
+      if (message_id) {
+        log.push({
+          status: "failed",
+          message_id,
+          error_message: "Resend API error 429: slow down",
+        });
+      }
+      resend.mockImplementation(() => new Response(null, { status: 500 }));
+      for (let i = 0; i < 5; i++) await run();
+      expect(log.filter((row) => row.error_message === "Resend API error 500: ")).toHaveLength(5);
+      expect(rpc).not.toHaveBeenCalledWith("move_to_dlq", expect.anything());
+      await run();
+      expect(resend).toHaveBeenCalledTimes(10);
+      expect(rpc).toHaveBeenCalledWith("move_to_dlq", {
+        source_queue: "transactional_emails",
+        dlq_name: "transactional_emails_dlq",
+        message_id: 42,
+        payload: message,
+      });
+    },
+  );
+
+  it("expires a legacy payload using the enqueue time returned by read_email_batch", async () => {
+    const db = new PGlite();
+    try {
+      const baseline = readFileSync("supabase/migrations/20260805102735_email_infra.sql", "utf8");
+      await db.exec(`
+        CREATE ROLE service_role;
+        CREATE ROLE anon;
+        CREATE ROLE authenticated;
+        CREATE SCHEMA pgmq;
+        CREATE FUNCTION pgmq.read(text, int, int)
+        RETURNS TABLE(msg_id bigint, read_ct int, enqueued_at timestamptz, message jsonb)
+        LANGUAGE sql AS $$
+          SELECT 42::bigint, 1, now() - interval '2 hours',
+            '{"message_id":"legacy","to":"buyer@example.test"}'::jsonb
+        $$;
+        ${baseline.slice(
+          baseline.indexOf("CREATE OR REPLACE FUNCTION public.read_email_batch"),
+          baseline.indexOf("CREATE OR REPLACE FUNCTION public.delete_email"),
+        )}
+      `);
+      const read = () =>
+        db.query("SELECT * FROM public.read_email_batch('transactional_emails', 10, 30)");
+      await db.exec(
+        readFileSync(
+          "supabase/migrations/20261227092422_return_email_batch_enqueued_at.sql",
+          "utf8",
+        ),
+      );
+      const { rows } = await read();
+      expect(rows[0]).toMatchObject({ enqueued_at: expect.any(Date) });
+      const { rows: grants } = await db.query(`
+        SELECT rolname FROM pg_roles
+        WHERE rolname IN ('anon', 'authenticated', 'service_role')
+          AND has_function_privilege(rolname, 'public.read_email_batch(text,int,int)', 'EXECUTE')
+      `);
+      expect(grants).toEqual([{ rolname: "service_role" }]);
+
+      const { run, rpc, log } = mockQueue(() => rows);
+      const resend = vi.fn();
+      vi.stubGlobal("fetch", resend);
+      await run();
+      expect(resend).not.toHaveBeenCalled();
+      expect(log).toContainEqual(
+        expect.objectContaining({ status: "dlq", error_message: "TTL exceeded (60 minutes)" }),
+      );
+      expect(rpc).toHaveBeenCalledWith("move_to_dlq", expect.objectContaining({ message_id: 42 }));
+
+      await db.exec(
+        readFileSync(
+          "supabase/rollbacks/20261227092422_return_email_batch_enqueued_at.down.sql",
+          "utf8",
+        ),
+      );
+      expect((await read()).rows[0]).toEqual({
+        msg_id: 42,
+        read_ct: 1,
+        message: { message_id: "legacy", to: "buyer@example.test" },
+      });
+    } finally {
+      await db.close();
+    }
   });
 
   it("skips duplicate send on processor retry after delete_email failed", async () => {
