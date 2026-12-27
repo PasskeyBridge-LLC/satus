@@ -174,23 +174,27 @@ async function sendFailureAlert(checks: CheckResult[]): Promise<void> {
     "Runbook: tail e2e_health_log, then re-run /api/public/hooks/e2e-health",
   ].join("\n");
 
-  const res = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${RESEND_API_KEY}`,
-    },
-    body: JSON.stringify({
-      from: ALERT_FROM,
-      to: [ALERT_TO],
-      subject,
-      text,
-    }),
-  });
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${RESEND_API_KEY}`,
+      },
+      body: JSON.stringify({
+        from: ALERT_FROM,
+        to: [ALERT_TO],
+        subject,
+        text,
+      }),
+    });
 
-  if (!res.ok) {
-    const body = await res.text();
-    console.error(`[e2e] Resend alert failed [${res.status}]: ${body}`);
+    if (!res.ok) {
+      const body = await res.text();
+      console.error(`[e2e] Resend alert failed [${res.status}]: ${body}`);
+    }
+  } catch (error) {
+    console.error("[e2e] Resend alert failed", error);
   }
 }
 
@@ -206,7 +210,7 @@ async function runE2E(triggeredBy: string) {
   const failed = checks.filter((c) => !c.ok);
   const status: "pass" | "fail" = failed.length === 0 ? "pass" : "fail";
 
-  await supabaseAdmin.from("e2e_health_log").insert({
+  const { error: logError } = await supabaseAdmin.from("e2e_health_log").insert({
     status,
     duration_ms,
     checks: JSON.parse(JSON.stringify(checks)),
@@ -216,6 +220,9 @@ async function runE2E(triggeredBy: string) {
         : failed.map((c) => `${c.name}: ${c.error ?? "failed"}`).join("; "),
     triggered_by: triggeredBy,
   });
+  if (logError) {
+    console.error("[e2e] health log insert failed", logError.message);
+  }
 
   if (status === "fail") {
     await sendFailureAlert(checks);

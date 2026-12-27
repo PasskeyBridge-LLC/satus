@@ -161,7 +161,7 @@ export const Route = createFileRoute("/api/internal/email/suppression")({
 
       POST: async ({ request }) => {
         const webhookSecret = process.env.RESEND_WEBHOOK_SECRET;
-        const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+        const supabaseUrl = process.env.SUPABASE_URL || import.meta.env.VITE_SUPABASE_URL;
         const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
         if (!webhookSecret || !supabaseUrl || !supabaseServiceKey) {
