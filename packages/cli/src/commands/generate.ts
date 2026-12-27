@@ -238,6 +238,23 @@ export function registerGenerate(program: Command): void {
         if (licenseNote) console.log(pc.yellow(`! ${licenseNote}`));
         const isPaid = license?.valid && (license.plan === "pro" || license.plan === "team");
         const requestedRows = Number(opts.rows);
+        const batchSize = Number(opts.batchSize);
+        const maxCostUsd = Number(opts.maxCost);
+        if (!Number.isInteger(requestedRows) || requestedRows < 1) {
+          const msg = `--rows must be a positive integer (got ${JSON.stringify(opts.rows)}).`;
+          console.error(pc.red(msg));
+          exitWith(1, msg);
+        }
+        if (!Number.isInteger(batchSize) || batchSize < 1) {
+          const msg = `--batch-size must be a positive integer (got ${JSON.stringify(opts.batchSize)}).`;
+          console.error(pc.red(msg));
+          exitWith(1, msg);
+        }
+        if (!Number.isFinite(maxCostUsd) || maxCostUsd < 0) {
+          const msg = `--max-cost must be a finite number greater than or equal to 0 (got ${JSON.stringify(opts.maxCost)}).`;
+          console.error(pc.red(msg));
+          exitWith(1, msg);
+        }
         const rowsPerTable = isPaid ? requestedRows : Math.min(requestedRows, FREE_MAX_ROWS);
         if (!isPaid && requestedRows > FREE_MAX_ROWS) {
           console.log(
@@ -376,10 +393,10 @@ export function registerGenerate(program: Command): void {
             const planProvider = buildProvider(providerId, apiKey ?? "", model);
             const plan = planRun(ordered, {
               rowsPerTable,
-              batchSize: Number(opts.batchSize),
+              batchSize,
               profile,
               provider: planProvider,
-              maxCostUsd: Number(opts.maxCost),
+              maxCostUsd,
               dryRun: true,
             });
             let total = 0;
@@ -391,7 +408,7 @@ export function registerGenerate(program: Command): void {
               total += p.estimatedCostUsd;
             }
             console.log(pc.bold(`\n  estimated cost: $${total.toFixed(4)}`));
-            if (total > Number(opts.maxCost)) {
+            if (total > maxCostUsd) {
               console.log(
                 pc.yellow(
                   `  ! exceeds --max-cost $${opts.maxCost}; raise the cap or lower --rows.`,
@@ -407,7 +424,7 @@ export function registerGenerate(program: Command): void {
             console.log(pc.bold("\n  simulating + validating..."));
             const simulated = await runGenerate(client, ordered, {
               rowsPerTable,
-              batchSize: Number(opts.batchSize),
+              batchSize,
               profile,
               provider: createSimulatedProvider(),
               // Cost budget is meaningless for the simulator; disable it so
@@ -459,7 +476,7 @@ export function registerGenerate(program: Command): void {
                   estimated_cost_usd: Number(p.estimatedCostUsd.toFixed(6)),
                 })),
                 estimated_total_cost_usd: Number(total.toFixed(6)),
-                max_cost_usd: Number(opts.maxCost),
+                max_cost_usd: maxCostUsd,
                 validation: {
                   error_count: errorCount,
                   warn_count: warnCount,
@@ -524,10 +541,10 @@ export function registerGenerate(program: Command): void {
             const provider = buildProvider(providerId, apiKey!, model);
             const report = await runGenerate(client, ordered, {
               rowsPerTable,
-              batchSize: Number(opts.batchSize),
+              batchSize,
               profile,
               provider,
-              maxCostUsd: Number(opts.maxCost),
+              maxCostUsd,
               dryRun: false,
               brokenEdges,
               onBatch: verbose
