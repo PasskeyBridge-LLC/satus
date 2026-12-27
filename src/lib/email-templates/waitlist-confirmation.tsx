@@ -69,9 +69,10 @@ const WaitlistConfirmationEmail = ({ tier = "team" }: WaitlistConfirmationProps)
 
           <Text style={paragraph}>
             We recorded your address for the {SITE_NAME} {tierLabel} waitlist.{" "}
-            {isTeam ? "You will receive" : "We send"} one email when the{" "}
-            {isTeam ? "Team tier ships" : "signup is recorded"} and nothing else—you have not been
-            added to any marketing list.
+            {isTeam
+              ? "You will receive one email when the Team tier ships and nothing else"
+              : "Pro is live today, so this note is only a confirmation and nothing else"}
+            —you have not been added to any marketing list.
           </Text>
 
           <Section style={metaTable}>
