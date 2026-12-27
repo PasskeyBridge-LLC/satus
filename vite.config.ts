@@ -105,11 +105,12 @@ export default defineConfig(({ mode }) => {
          * chunk is never requested. */
         client: { entry: "client" },
         /* Fail the build if client code imports server-only modules, rather
-         * than shipping a server bundle to the browser. */
+         * than shipping a server bundle to the browser. Setting client.files
+         * replaces TanStack Start's default *.server.* rule, so keep both. */
         importProtection: {
           behavior: "error",
           client: {
-            files: ["**/server/**"],
+            files: ["**/*.server.*", "**/server/**"],
             specifiers: ["server-only"],
           },
         },
