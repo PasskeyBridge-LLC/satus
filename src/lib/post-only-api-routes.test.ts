@@ -225,7 +225,7 @@ describe("POST behavior on the six routes remains unchanged", () => {
   });
 
   it("POST /api/internal/email/suppression still rejects missing svix headers with 401", async () => {
-    vi.stubEnv("RESEND_WEBHOOK_SECRET", "whsec_dGVzdHNlY3JldA==");
+    vi.stubEnv("RESEND_WEBHOOK_SECRET", "test-webhook-secret");
     vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "service-role-test");
     vi.spyOn(console, "error").mockImplementation(() => {});
     const handler = resolveServerHandler(getHandlers(EmailSuppressionRoute), "POST")!;
