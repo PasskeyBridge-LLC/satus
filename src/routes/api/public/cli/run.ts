@@ -87,7 +87,7 @@ const RunSchema = z.object({
   // v0.3.7: replaces the per-table `tables` array.
   table_count: z.number().int().min(0).max(10_000).optional(),
   total_rows: z.number().int().min(0).max(10_000_000).optional(),
-  total_cost_usd: z.number().min(0).max(10_000).optional(),
+  total_cost_usd: z.number().min(0).max(9999.999999).optional(),
   // v0.3.0 token counts (optional). Bounded to prevent abuse but generous.
   input_tokens: z.number().int().min(0).max(1_000_000_000).optional(),
   output_tokens: z.number().int().min(0).max(1_000_000_000).optional(),
@@ -174,10 +174,27 @@ export const Route = createFileRoute("/api/public/cli/run")({
         // Upsert by id when the CLI provides one (so a single run shows up
         // as one row across "running" -> "success/failed" updates).
         if (parsed.data.id) {
-          const { error } = await supabaseAdmin
+          const existing = await supabaseAdmin
             .from("satus_runs")
-            .upsert(row, { onConflict: "id" });
-          if (error) return json(500, { ok: false, reason: "db_error", detail: error.message });
+            .select("id,status,finished_at")
+            .eq("id", parsed.data.id)
+            .maybeSingle();
+          if (existing.error) return json(500, { ok: false, reason: "db_error" });
+          if (existing.data && (existing.data.finished_at || existing.data.status !== "running")) {
+            return json(409, { ok: false, reason: "run_finalized" });
+          }
+          if (existing.data) {
+            const { error } = await supabaseAdmin
+              .from("satus_runs")
+              .update(row as never)
+              .eq("id", parsed.data.id)
+              .eq("status", "running")
+              .is("finished_at", null);
+            if (error) return json(500, { ok: false, reason: "db_error" });
+            return json(200, { ok: true, id: parsed.data.id });
+          }
+          const { error } = await supabaseAdmin.from("satus_runs").insert(row);
+          if (error) return json(500, { ok: false, reason: "db_error" });
           return json(200, { ok: true, id: parsed.data.id });
         }
 
@@ -186,7 +203,7 @@ export const Route = createFileRoute("/api/public/cli/run")({
           .insert(row)
           .select("id")
           .single();
-        if (error) return json(500, { ok: false, reason: "db_error", detail: error.message });
+        if (error) return json(500, { ok: false, reason: "db_error" });
         return json(200, { ok: true, id: data.id });
       },
     },
