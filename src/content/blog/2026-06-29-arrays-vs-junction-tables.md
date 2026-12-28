@@ -1,123 +1,182 @@
 ---
 slug: arrays-vs-junction-tables
 title: Postgres arrays and junction tables for related rows
-description: When a Postgres array column stores a list of scalar values, and when those values belong in a junction table with its own rows and foreign keys.
+description: pagila stores film.special_features as text[]. satus 0.3.14 plans _text as an array. Use a junction when elements name other rows.
 date: 2026-06-29
 author: satus.sh
 tags: [postgres, modeling, seeding]
 draft: false
 ---
 
-Postgres ships native array types, GIN indexes on those arrays, and a polished operator vocabulary (`@>`, `&&`, `ANY`, `unnest`). It is one of the things Postgres does that almost no other production relational engine does at this level of polish. So engineers reach for `text[]` for tags, `uuid[]` for member lists, `int[]` for role bitmaps, and the column ships before anyone has asked the question the column should have answered first: *is this set ever joined against another table?*
+Postgres array types, GIN indexes, and operators such as `@>`, `&&`, `ANY`, and `unnest` make a `text[]` column cheap to declare. The modeling question is whether any element names a row in another table. If it does, the array is a foreign key with no constraint.
 
-That question is the whole post. If the answer is no, an array is often the right call. If the answer is yes, you have written a foreign key with no constraint, no index that the planner will use the way you think it will, and no `ON DELETE` behavior. You have, in the language we used in [JSONB columns that are secretly relational](/blog/jsonb-that-is-secretly-relational), built a relation the catalog cannot see.
+Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5)`), `psql` 16.16, Node v24.21.0, and `@passkeybridge/satus@0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set.
 
-## Three cases where the array is actually right
+## When an array is the right column
 
-A `text[]` (or `int[]`, or domain enum array) earns its place when **all three** of the following hold:
+An array earns its place when the elements are scalars, the set stays small, and every read loads the whole array with the parent row.
 
-1. The element values are scalar and self-contained. Nothing inside the array references a row in another table.
-2. The set is small and bounded, or grows only with the parent row's natural lifecycle. You are not going to want a histogram of element frequency across the whole table.
-3. You read the whole array every time you read the row, and you mutate it through the parent (`UPDATE parent SET tags = ...`), not through child-level operations.
-
-The cleanest live example we have in the corpus is pagila's `film.special_features text[]` ([`pagila-schema.sql`](https://github.com/devrimgunduz/pagila/blob/master/pagila-schema.sql)). The column holds a handful of category strings ("Trailers", "Commentaries", "Deleted Scenes", "Behind the Scenes") per film. The values are not rows in another table, the set never grows beyond a fistful of entries, and the query pattern is "load a film, read its features." A junction table here would be five rows of overhead per film for no analytical or integrity benefit.
-
-Two other shapes that legitimately want an array:
-
-- **Ordered, opaque sequences.** Vector embeddings (`vector(1536)`, which is array-shaped internally), per-row event timestamps, ordered preference lists. Order matters, the elements are not entities elsewhere, and decomposing into a child table forces you to invent a `position` column you will then have to keep contiguous.
-- **Small, write-rare label sets that you query with set operators.** Things you'd cover with a partial GIN index and `WHERE tags @> ARRAY['archived']`. The set fits in a page, the table is read-heavy, and you never join the tag back to anything.
-
-That's the honest list. Everything else gets harder than it needs to be.
-
-## Four smells that mean it should have been a junction table
-
-The smells below are not theoretical. We see them every week, in every flavor of "we'll fix the data model later." They share a pattern: someone wanted set membership without writing two extra tables, and the convenience of `tags text[]` outran the question of what queries the application would eventually run against it.
-
-### Smell 1: the elements are foreign keys in disguise
+pagila's `film.special_features` is that shape. On the local pagila fixture:
 
 ```sql
-CREATE TABLE comment_thread (
-  id           uuid PRIMARY KEY,
-  participants uuid[]  -- every UUID is supposed to exist in profile.id
+select table_name, column_name, data_type, udt_name
+from information_schema.columns
+where table_schema = 'public' and data_type = 'ARRAY'
+order by 1, 2;
+```
+
+```
+ table_name |   column_name    | data_type | udt_name
+------------+------------------+-----------+----------
+ film       | special_features | ARRAY     | _text
+(1 row)
+```
+
+The values are labels such as Trailers and Commentaries. They are not rows in another table. The [pagila schema](https://github.com/devrimgunduz/pagila/blob/master/pagila-schema.sql) is the source of that column. listmonk stores free-form tags the same way on `lists.tags` and `campaigns.tags` ([`schema.sql`](https://github.com/knadh/listmonk/blob/v3.0.0/schema.sql)).
+
+## When the array is a hidden relation
+
+```sql
+create table arr.thread (
+  id integer generated always as identity primary key,
+  participants uuid[] not null
 );
 ```
 
-There is no constraint that says so. Delete a profile and the array silently keeps a dangling reference. Add a profile and there is no way to ask "which threads include this profile" without `WHERE participants @> ARRAY[$1]::uuid[]` and a GIN index—which works, but does not give you a foreign key, does not give you `ON DELETE CASCADE`, and does not let `EXPLAIN` show you a clean join plan. We covered the JSONB equivalent of this in [JSONB columns that are secretly relational](/blog/jsonb-that-is-secretly-relational); the array version has exactly the same problem with slightly better ergonomics.
+Nothing in that declaration says each UUID exists in a `profile` table. Delete a profile and the array keeps the UUID. "Which threads include this profile" needs `participants @> ARRAY[$1]::uuid[]` and usually a GIN index ([GIN](https://www.postgresql.org/docs/17/gin.html)). There is no `ON DELETE CASCADE`. The JSONB form of the same gap is [References stored inside JSONB columns](/blog/jsonb-that-is-secretly-relational).
 
-If the elements name rows in another table, write the junction. The two extra tables pay for themselves the first time someone asks "list every thread that includes profile X" or, worse, "delete profile X cleanly."
-
-### Smell 2: you need per-element metadata
-
-The day someone asks "when was this tag added?" or "who added this member?" or "is this role currently active, or expired?" the array is over. You cannot attach a timestamp, an actor, or a status to a `text[]` element without serializing structure into the string (`"role:admin:added=2025-01-04"`), which is the worst of all worlds.
-
-A junction table makes this trivial:
+A junction table puts the constraint back:
 
 ```sql
-CREATE TABLE thread_participant (
-  thread_id  uuid    NOT NULL REFERENCES comment_thread(id) ON DELETE CASCADE,
-  profile_id uuid    NOT NULL REFERENCES profile(id)        ON DELETE CASCADE,
-  added_at   timestamptz NOT NULL DEFAULT now(),
-  added_by   uuid    REFERENCES profile(id),
-  PRIMARY KEY (thread_id, profile_id)
+create table thread_participant (
+  thread_id  integer not null references comment_thread(id) on delete cascade,
+  profile_id uuid    not null references profile(id)        on delete cascade,
+  added_at   timestamptz not null default now(),
+  primary key (thread_id, profile_id)
 );
 ```
 
-If you suspect within a year you will want any per-element metadata, do not start with an array. Migrating later is not free: you have to keep the array and the table in sync during the cutover or accept a window where the new metadata does not exist for old rows.
+Per-element metadata, uniqueness, and `GROUP BY` over the element all land on ordinary columns. Postgres arrays do not enforce element uniqueness: `ARRAY['x','x']` is a valid `text[]`.
 
-### Smell 3: you need to query across rows by element
+## Catalog names and a worked schema
 
-"How many films have 'Trailers'" is fine against `film.special_features` because there are 1,000 films. "How many users have the `beta-pricing-v2` feature flag" against `users.feature_flags text[]` on a million-row table is fine for one query and miserable for the dashboard that wants to break it down by signup cohort, plan, and country.
+```sql
+create schema arr;
 
-The moment you want `GROUP BY element`, you are calling `unnest(arr)` on every row in the table. With a junction table, `feature_flags(user_id, flag)` gives you a real B-tree index on `flag`, real cardinality statistics, real partial indexes per flag, and a query plan the planner can actually optimize. GIN on the array can answer membership questions; it cannot turn the array into a column the planner reasons about as a relation.
+create table arr.film (
+  id integer generated always as identity primary key,
+  title text not null,
+  special_features text[] not null
+);
 
-The asymmetric workload—write rarely, read in many ways—is exactly what relational decomposition was invented for. Arrays serve the opposite workload: read whole, write whole, never aggregated.
-
-### Smell 4: you need uniqueness, ordering, or referential integrity inside the set
-
-Postgres arrays do not enforce element uniqueness. `tags text[] = ARRAY['x', 'x']` is a valid value. If your application contract says "each tag appears at most once," the database does not know that, and you will at some point ship a bug that puts a duplicate in. The standard workaround—`CHECK (cardinality(tags) = cardinality(ARRAY(SELECT DISTINCT unnest(tags))))`—works and is the kind of constraint nobody remembers to write at table-creation time.
-
-Junction tables enforce uniqueness for free via the composite primary key. They enforce referential integrity for free via the foreign keys. They enforce ordering, if you need it, via an explicit `position int NOT NULL` column with a unique constraint per parent. Every one of those guarantees you have to bolt onto an array column with a `CHECK` that is brittle, slow, or both.
-
-## The borderline case: tags
-
-The single most common array column we see is some variant of `tags text[]` or `tags varchar[]`. listmonk uses it on both [`lists.tags`](https://github.com/knadh/listmonk/blob/v3.0.0/schema.sql) and [`campaigns.tags`](https://github.com/knadh/listmonk/blob/v3.0.0/schema.sql), with no related `tag` table and no junction. For an operator-facing newsletter tool where tags are free-form strings, never aggregated across the whole table, and only ever read together with the parent list or campaign, this is a defensible choice. Three things to ask before you accept it on your own schema:
-
-- **Are tags ever first-class entities?** Do you want a tag detail page, a rename operation that updates every reference, a tag-level permission? If yes, write a `tag` table and a junction.
-- **Are tags queried across rows by tag value?** "Show me all campaigns tagged `q3-launch`" against an array column works via GIN, but "give me the top 20 tags by campaign count" is a full-table `unnest` aggregation. If that is a real product requirement, the junction wins on day one.
-- **Are tags shared with another system?** If the same tag taxonomy lives in your CRM, your analytics pipeline, and a half-finished tagging UI, the array column will drift from each of them. The junction is the synchronization point.
-
-If all three answers are no—operator types in free-form strings, never aggregated, never shared—the array is fine. We are not recommending you migrate listmonk. We are recommending you ask the three questions before you copy the pattern into a schema where the answers are different.
-
-## What this means for seed data
-
-Two practical observations from our side of the fence.
-
-First, every seed tool we have looked at, including satus today, treats array-typed columns shallowly. In [`packages/cli/src/generate/schema.ts`](https://github.com/PasskeyBridge-LLC/satus/blob/main/packages/cli/src/generate/schema.ts), the JSON-schema mapping switches on `udtName` and does not branch on Postgres's array convention (the `_text`, `_varchar`, `_uuid` udt names that mark an array). Array columns fall through to the default `string` mapping and the model emits a single string instead of a JSON array. The insert path then either fails on type mismatch or coerces a one-element array depending on the driver. We are tracking this under the v0.4 introspection pass; until it ships, the honest workaround for a schema with array columns is a per-column override in `satus.config.json` (the same escape hatch documented in the JSONB post).
-
-Second, if you have already written the junction table, seeding is straightforward. Generate the parents, generate the children, generate the junction rows by sampling pairs with whatever cardinality distribution your domain wants. Every step is a row insert against a table the catalog describes. If you have written the array, the seed tool has to invent both the array length distribution and the element values, with no schema-level hint about which is correct. Junction tables are not just easier to query; they are easier to populate honestly.
-
-## Decision checklist
-
-Use this before merging the column.
-
-```text
-Question                                                      Array OK?   Junction
-────────────────────────────────────────────────────────────  ──────────  ──────────
-Do elements reference rows in another table?                  no          yes
-Will you ever attach metadata to an element?                  no          yes
-Will you ever GROUP BY element across many rows?              no          yes
-Do you need element-level uniqueness or ordering enforced?    no          yes
-Is the set bounded, scalar, and read-whole?                   yes         no
-Is order intrinsic to the value (vectors, sequences)?         yes         no
+create table arr.thread (
+  id integer generated always as identity primary key,
+  participants uuid[] not null
+);
 ```
 
-Three "no"s on the bottom two rows, or one "yes" on the top four, is your signal. Arrays are not wrong; they are narrow. The narrowness is the whole feature.
+```
+ table_name |   column_name    | data_type | udt_name
+------------+------------------+-----------+----------
+ film       | id               | integer   | int4
+ film       | title            | text      | text
+ film       | special_features | ARRAY     | _text
+ thread     | id               | integer   | int4
+ thread     | participants     | ARRAY     | _uuid
+(5 rows)
+```
+
+`information_schema.columns` reports `data_type` `ARRAY` and `udt_name` `_text` or `_uuid`. Postgres array literal syntax and the constructors are in [Arrays](https://www.postgresql.org/docs/17/arrays.html).
+
+A scalar string is the wrong wire format for `text[]`:
+
+```sql
+insert into arr.film (title, special_features)
+values ('film_1', array['special_features_1']);
+insert into arr.film (title, special_features)
+values ('film_2', 'special_features_2');
+```
+
+```
+INSERT 0 1
+ERROR:  malformed array literal: "special_features_2"
+DETAIL:  Array value must start with "{" or dimension information.
+```
+
+## What satus 0.3.14 does with arrays
+
+[`schema.ts` at tag v0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/schema.ts) treats `typcategory` `A` as an array and maps the element type. `_text` becomes `{ type: "array", items: { type: "string" } }`. `_uuid` becomes an array of UUID strings. The dry-run simulator emits one to three elements, deterministic on the row index ([`simulate.ts` at tag v0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/simulate.ts)). The writer passes a JavaScript array through to `pg` ([`writer.ts` at tag v0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/writer.ts)).
+
+```
+$ satus generate --dsn "$DATABASE_URL" --schema arr --dry-run --rows 5 --profile saas
+
+satus generate
+  schema:   arr
+  profile:  saas
+  provider: openai
+  model:    gpt-6-luna
+  rows:     5 per table
+  tables:   film -> thread
+
+  film                              5 rows  ~$0.0004
+  thread                            5 rows  ~$0.0003
+
+  estimated cost: $0.0007
+
+  simulating + validating...
+  film . (dry-run)
+  thread . (dry-run)
+
+  ✓ no validation findings across 2 tables
+```
+
+The exit code is 0. `--json` reports `"status":"dry_run"` and an empty findings list. The dry run does not print the simulated arrays.
+
+The simulator rules above produce these first three `film` rows. Inserting them succeeds:
+
+```
+ id |  title  |                       special_features
+----+---------+---------------------------------------------------------------
+  1 | title_1 | {special_features_1}
+  2 | title_2 | {special_features_11,special_features_12}
+  3 | title_3 | {special_features_21,special_features_22,special_features_23}
+(3 rows)
+```
+
+The matching `uuid[]` values use the simulator's deterministic UUIDs, including `00000000-0000-4000-8000-000000000001` on row 0. Those UUIDs do not have to exist in any other table. The dry run still exits 0.
+
+A one-table copy of pagila's `film` shape, with `special_features text[]`, also exits 0:
+
+```
+$ satus generate --dsn "$DATABASE_URL" --schema public --dry-run --rows 5 --profile saas
+  tables:   film
+  ✓ no validation findings across 1 tables
+```
+
+0.3.13 planned array `udt_name`s as strings. The 0.3.14 changelog records the array mapping as a fix. A dry run on 0.3.14 is the check that the installed binary has that mapping.
+
+## Decision table
+
+| Question | Array | Junction |
+| --- | --- | --- |
+| Do elements name rows in another table? | no | yes |
+| Will an element ever carry a timestamp, actor, or status? | no | yes |
+| Will you `GROUP BY` the element across many rows? | no | yes |
+| Must the database enforce uniqueness or order inside the set? | no | yes |
+| Is the set bounded, scalar, and read with the parent? | yes | no |
+| Is order part of the value (a short sequence of labels)? | yes | no |
+
+`satus.config.json` in 0.3.14 has no per-column generator override. Arrays do not need one: the planner already emits arrays.
+
+The published v0.x limits still apply: multi-column `UNIQUE` constraints are not enforced during generation, cross-column arithmetic is not reconciled, and there is no `--seed`, so output is not deterministic.
 
 ## References
 
-- pagila, `film.special_features`—[`pagila-schema.sql`](https://github.com/devrimgunduz/pagila/blob/master/pagila-schema.sql)
-- listmonk, `lists.tags` and `campaigns.tags`—[`schema.sql`](https://github.com/knadh/listmonk/blob/v3.0.0/schema.sql)
-- Postgres arrays, language reference—[Postgres 17 §8.15](https://www.postgresql.org/docs/17/arrays.html)
-- GIN indexes on arrays—[Postgres 17 §70](https://www.postgresql.org/docs/17/gin.html)
-- satus column-type mapping (today)—[`packages/cli/src/generate/schema.ts`](https://github.com/PasskeyBridge-LLC/satus/blob/main/packages/cli/src/generate/schema.ts)
-- Companion post on the JSONB version of the same anti-pattern—[JSONB columns that are secretly relational](/blog/jsonb-that-is-secretly-relational)
+- pagila `film.special_features`: [`pagila-schema.sql`](https://github.com/devrimgunduz/pagila/blob/master/pagila-schema.sql)
+- listmonk tags: [`schema.sql`](https://github.com/knadh/listmonk/blob/v3.0.0/schema.sql)
+- PostgreSQL arrays: [Postgres 17 §8.15](https://www.postgresql.org/docs/17/arrays.html)
+- GIN: [Postgres 17 §70](https://www.postgresql.org/docs/17/gin.html)
+- JSONB form of the hidden relation: [References stored inside JSONB columns](/blog/jsonb-that-is-secretly-relational)
+- Dry-run gate: [A $0 dry-run that catches FK and constraint bugs before the LLM call](/blog/dry-run-validation)
+
+Source-visible and commercially licensed. Not open source. See `LICENSE`.

@@ -1,133 +1,212 @@
 ---
 slug: partitioned-tables-meet-rls
 title: Row-level security on partitioned Postgres tables
-description: RLS policies on a partitioned parent do not protect the children. What Postgres actually does, and the two-line workaround satus now prints.
+description: ENABLE ROW LEVEL SECURITY on a partitioned parent leaves each child with its own flag. satus 0.3.14 seeds the parent and prints no RLS warning.
 date: 2026-06-01
 author: satus.sh
 tags: [postgres, rls, partitioning, seeding]
 draft: false
 ---
 
-If you `ENABLE ROW LEVEL SECURITY` on a partitioned parent and call it a day, you have not secured the children, and you have probably broken your seed job. Postgres treats the parent and each partition as separate tables for RLS purposes. Policies attached to the parent apply to queries that go *through* the parent; the partitions carry their own, independent RLS state. We hit this in two customer schemas in the same week. Both teams thought they had locked the table down. Neither had. satus v0.2.0 now detects the shape and prints the fix inline.
+`ENABLE ROW LEVEL SECURITY` on a partitioned parent does not enable RLS on the partitions. Each partition is a table with its own `pg_class.relrowsecurity` flag. Policies attached to the parent apply to queries that go through the parent. A query aimed at a child sees only that child's policies.
 
-## The setup
-
-A canonical multi-tenant events table, partitioned by month:
+Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5)`), `psql` 16.16, Node v24.21.0, and `@passkeybridge/satus@0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set. `DATABASE_URL` is `postgres://postgres:postgres@127.0.0.1:5432/wave1`.
 
 ```sql
-CREATE TABLE events (
+select version();
+```
+
+```
+ PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit
+(1 row)
+```
+
+```
+$ npm view @passkeybridge/satus version
+0.3.14
+$ satus --version
+0.3.14
+```
+
+## The schema
+
+A range-partitioned events table, with RLS enabled and forced on the parent only:
+
+```sql
+create schema part2;
+
+create table part2.events (
   id          bigint generated always as identity,
   tenant_id   uuid    not null,
   occurred_at timestamptz not null,
-  payload     jsonb   not null
-) PARTITION BY RANGE (occurred_at);
+  note        text    not null
+) partition by range (occurred_at);
 
-CREATE TABLE events_2026_05 PARTITION OF events
-  FOR VALUES FROM ('2026-05-01') TO ('2026-06-01');
-CREATE TABLE events_2026_06 PARTITION OF events
-  FOR VALUES FROM ('2026-06-01') TO ('2026-07-01');
+create table part2.events_2026_05 partition of part2.events
+  for values from ('2026-05-01') to ('2026-06-01');
+create table part2.events_2026_06 partition of part2.events
+  for values from ('2026-06-01') to ('2026-07-01');
 
-ALTER TABLE events ENABLE ROW LEVEL SECURITY;
+alter table part2.events enable row level security;
+alter table part2.events force row level security;
 
-CREATE POLICY tenant_isolation ON events
-  USING (tenant_id = current_setting('app.tenant_id')::uuid)
-  WITH CHECK (tenant_id = current_setting('app.tenant_id')::uuid);
+create policy tenant_isolation on part2.events
+  using (tenant_id = current_setting('app.tenant_id')::uuid)
+  with check (tenant_id = current_setting('app.tenant_id')::uuid);
 ```
 
-This reads like a complete RLS setup. It is not. Two things are quietly true.
+The catalog after those statements:
 
-First, `ENABLE ROW LEVEL SECURITY` on `events` does *not* enable RLS on `events_2026_05` or `events_2026_06`. Each partition is a real table with its own `pg_class.relrowsecurity` flag. The parent's flag is independent.
-
-Second, the `CREATE POLICY tenant_isolation ON events` row lives in `pg_policy` attached to the parent only. When a query goes through the parent, the planner expands it to the partitions and applies the parent's policy at each child. When a query goes *directly* at a child, the parent's policy is not in scope. Only the child's own policies, if any, are.
-
-The combined effect, summarized:
-
-| Access path                                  | Parent policy enforced? | Child policy enforced? |
-| -------------------------------------------- | ----------------------- | ---------------------- |
-| `SELECT FROM events WHERE …`                 | yes                     | yes, if any            |
-| `INSERT INTO events VALUES (…)` (routed)     | yes                     | yes, if any            |
-| `SELECT FROM events_2026_05 WHERE …`         | no                      | yes, if any            |
-| `COPY events_2026_05 FROM …`                 | no                      | yes, if any            |
-| `INSERT INTO events_2026_05 VALUES (…)`      | no                      | yes, if any            |
-
-If the child has no policy, a direct query of the partition does not apply the parent policy.
-
-## The bug as it actually shows up
-
-Neither customer noticed the security gap directly. They both noticed seeding broke. The shape was the same on each ticket.
-
-Their migration tool created the policy as above, then ran `satus generate` to fill the database with realistic fixture rows. The tool was running as the role that owned `events`. Postgres documents an important detail: a table's owner is not subject to its policies unless `FORCE ROW LEVEL SECURITY` is set ([PostgreSQL: Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)). In both schemas, `FORCE` was set, because the team's security review had asked for it. So the owner *was* subject to RLS.
-
-satus computes the FK DAG, sees `events` is a partitioned parent, and chooses its insert path. Pre-v0.2.0 it preferred direct-to-partition inserts for partitioned tables, because routing every row through the parent is measurably slower for the bulk-load case. Direct inserts into `events_2026_05` bypassed the parent's `tenant_isolation` policy entirely, and there was no policy on the child, so a default-deny outcome should follow only if RLS was *enabled* on the child. It was not. The inserts went through.
-
-So far so good for seeding, except now the application opened a session, set `app.tenant_id`, and ran `SELECT count(*) FROM events`. The parent policy did its job: only rows matching the session's tenant were returned. Most of the seeded rows had been generated with a uniform tenant distribution across the profile's tenant pool, so the count came back at roughly `1/N` of the expected total, where `N` was the number of tenants. The test suite, naturally, asserted on the full count. Red.
-
-The customer's read of this was reasonable and wrong: *"satus is dropping rows."* satus had not dropped anything. The rows were physically present, distributed across partitions, and visible to the postgres superuser. They were invisible to the application role, because the parent policy filtered them, and the application happened to read through the parent.
-
-The second customer had the inverse symptom: their test runner connected as a role *with* `BYPASSRLS` and saw all the rows fine, but their integration test, which spun up an application connection, saw a different count from `events_2026_05` directly than from `events`. Same root cause, opposite confusion.
-
-## What we now print
-
-When the planner sees a partitioned parent with at least one RLS policy and at least one child whose `relrowsecurity` is `false`, satus stops and prints the following before any DML runs:
-
-```text
-satus: partitioned table `public.events` has RLS policies but
-       1 of 2 partition(s) do not have RLS enabled.
-
-       partition                     rls?    own policies
-       ───────────────────────────── ─────── ────────────
-       public.events_2026_05         OFF     0
-       public.events_2026_06         ON      0
-
-       Direct inserts into a partition skip parent policies.
-       Direct selects from a partition skip parent policies.
-
-       To inherit the parent's posture on every partition:
-
-         ALTER TABLE public.events_2026_05 ENABLE ROW LEVEL SECURITY;
-         ALTER TABLE public.events_2026_05 FORCE  ROW LEVEL SECURITY;
-
-       Or pass --route-through-parent to force satus to insert via
-       the parent. Slower; preserves the parent's policy on every row.
+```sql
+select c.relname, c.relkind, c.relispartition, c.relrowsecurity, c.relforcerowsecurity,
+       (select count(*) from pg_policy p where p.polrelid = c.oid) as policies
+from pg_class c
+join pg_namespace n on n.oid = c.relnamespace
+where n.nspname = 'part2' and c.relkind in ('r','p')
+order by c.relname;
 ```
 
-Two lines, run once per missing partition. The choice between `ENABLE` and `ENABLE` + `FORCE` follows whatever the parent has; if the parent has `FORCE`, the children should too, otherwise the table owner can still bypass the children directly.
+```
+    relname     | relkind | relispartition | relrowsecurity | relforcerowsecurity | policies
+----------------+---------+----------------+----------------+---------------------+----------
+ events         | p       | f              | t              | t                   |        1
+ events_2026_05 | r       | t              | f              | f                   |        0
+ events_2026_06 | r       | t              | f              | f                   |        0
+(3 rows)
+```
 
-There is a deeper question buried in this: should the parent's policies be *automatically* attached to new partitions? Postgres has chosen no. New partitions are independent tables; their RLS state is whatever `CREATE TABLE PARTITION OF` and any subsequent `ALTER TABLE` give them. There is no `INHERIT POLICIES` keyword. The CREATE POLICY documentation is explicit that policies are per-table ([PostgreSQL: CREATE POLICY, Notes](https://www.postgresql.org/docs/current/sql-createpolicy.html)). This is a defensible design—policies often need to differ by partition for retention or archival reasons—but it makes the partition-creation step a security boundary that most ORMs and migration tools do not surface.
+The parent has `relkind` `p`, RLS on, FORCE on, and one policy. Each child has `relispartition` true, RLS off, FORCE off, and zero policies. Postgres documentation is explicit that policies are per table ([CREATE POLICY](https://www.postgresql.org/docs/current/sql-createpolicy.html)). Superusers and roles with `BYPASSRLS` skip row security. Table owners skip it unless `FORCE ROW LEVEL SECURITY` is set ([Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)).
 
-We ran a structural audit of five open-source Postgres schemas that ship raw SQL migrations (listmonk, lemmy, powerdns, penpot, pagila) on Postgres 17, covering 151 user tables. The full results are in [`corpus/audit-2026-06-01.json`](https://satus.sh/corpus/audit-2026-06-01.json). The number of declarative-partitioned parent tables across all five: **one**. The number of parents whose policies could be bypassed by writing directly to a child: zero in this corpus, because only one schema partitioned at all and it has no RLS policies on the parent.
+## Direct access to a partition
 
-That is itself the headline. Declarative partitioning is rare in published open-source OLTP schemas; teams that adopt it almost always do so inside private codebases (per-tenant SaaS, time-series telemetry, audit logs) that are exactly where RLS *also* gets adopted. The intersection is small and almost never visible in public corpora, which is part of why this footgun keeps surprising people: there is no public schema to copy a working pattern from.
+Two rows were inserted through the parent, one tenant per month. Role `wave1_app` then connected with `app.tenant_id` set to tenant A:
 
-The pattern is not "some teams forgot once". It is the default outcome of every workflow we have seen on private schemas, including ones written by experienced platform teams. The migration that creates the parent enables RLS on the parent. The migration that creates the next month's partition does not, because it is a copy-paste of last month's, which did not need to.
+```
+              tenant_id               |      occurred_at
+--------------------------------------+------------------------
+ aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa | 2026-05-15 00:00:00+00
+(1 row)
+```
 
-## The seeding workaround, in two lines
+The same role, same setting, reading the June partition directly:
 
-For the immediate "satus made my tests red" case, the workaround the tool now prints is the right answer for most teams. Enable and (if the parent uses it) force RLS on every partition, including ones created by future migrations. The simplest enforcement is a trigger on `pg_event_trigger` that fires on `CREATE TABLE` for partitions of an RLS-enabled parent and runs the `ENABLE`/`FORCE` statements automatically. The Postgres event triggers documentation covers the mechanism ([PostgreSQL: Event Triggers](https://www.postgresql.org/docs/current/event-triggers.html)).
+```
+              tenant_id               |      occurred_at
+--------------------------------------+------------------------
+ bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb | 2026-06-15 00:00:00+00
+(1 row)
+```
 
-The shorter answer, if you genuinely never want partitions to be accessed directly, is to revoke direct privileges on each partition and force all traffic through the parent. `REVOKE ALL ON events_2026_05 FROM public, app` plus `GRANT` on the parent only. This is a privilege fix, not an RLS fix, and it is independent of the policy state. We do not print this one automatically because it has real operational consequences (no per-partition `pg_dump` as the app role, no per-partition maintenance jobs), and the right call depends on the team. The detection just notes the option.
+That June row belongs to tenant B. The parent policy did not apply. A direct insert of tenant B into the May partition succeeded:
 
-## What this does not solve
+```
+INSERT 0 1
+              tenant_id
+--------------------------------------
+ aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa
+ bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb
+(2 rows)
+```
 
-A few things this detection deliberately does not try to handle:
+| Access path | Parent policy enforced? | Child RLS in this schema |
+| --- | --- | --- |
+| `SELECT` from `part2.events` | yes | children have RLS off |
+| `INSERT` into `part2.events` (routed) | yes | children have RLS off |
+| `SELECT` from `part2.events_2026_06` | no | RLS off, both tenants visible to a role that can read the child |
+| `INSERT` into `part2.events_2026_05` | no | RLS off, insert of the other tenant succeeded |
 
-- **Policy drift.** If `events_2026_05` has RLS enabled but a different policy than the parent, satus does not currently diff the policy expressions. We have not seen this be the failure mode in practice; the dominant mode is "no policy at all on the child".
-- **Default partition gaps.** A `DEFAULT` partition with mismatched RLS is the worst version of this bug, because rows that do not match any other range end up there and may be silently invisible. We flag it the same way as any other partition, with no special call-out yet. That should change; it is on the v0.3 list.
-- **Inheritance (the legacy `INHERITS` mechanism, not declarative partitioning).** Pre-PG10 inheritance has slightly different RLS semantics for some access paths. We see it rarely in modern schemas and currently do not run the partition check on inheritance trees. If you are on legacy inheritance and want this, file an issue.
+After `ENABLE` and `FORCE ROW LEVEL SECURITY` on the children, still with no child policies, the same `wave1_app` session counted 0 rows on `events_2026_05`. Default deny applied. A further insert failed with `new row violates row-level security policy for table "events_2026_05"`.
 
-## The shorter version
+The connecting role `postgres` is a superuser with `rolbypassrls` true. `select count(*) from part2.events` returned 2 even with `app.tenant_id` set. A seed job that connects as that role never sees the policy.
 
-`ENABLE ROW LEVEL SECURITY` on a partitioned parent secures the parent, not the partitions. Policies are per-table, partitions are tables, and Postgres will not propagate either one for you. If your application reads through the parent and your seeder writes through a child, you will get a row count that nobody at the table can explain. Enable RLS on every partition, force it if the parent forces it, and consider an event trigger so the next partition does not reopen the back door.
+## Inserts through the parent
+
+Postgres routes a parent insert to the matching partition:
+
+```sql
+insert into part2.events (tenant_id, occurred_at, note) values
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '2026-05-15 12:00+00', 'may'),
+  ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', '2026-06-15 12:00+00', 'jun');
+select tableoid::regclass as partition, tenant_id, occurred_at, note
+from part2.events order by occurred_at;
+```
+
+```
+      partition       |              tenant_id               |      occurred_at       | note
+----------------------+--------------------------------------+------------------------+------
+ part2.events_2026_05 | aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa | 2026-05-15 12:00:00+00 | may
+ part2.events_2026_06 | bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb | 2026-06-15 12:00:00+00 | jun
+(2 rows)
+```
+
+A timestamp outside every range fails:
+
+```
+ERROR:  no partition of relation "events" found for row
+DETAIL:  Partition key of the failing row contains (occurred_at) = (2026-07-15 12:00:00+00).
+```
+
+The dry-run simulator's first timestamptz is `2026-01-01T00:00:00.000Z` ([`simulate.ts` at tag v0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/simulate.ts)). Inserting that value into this schema fails the same way:
+
+```
+ERROR:  no partition of relation "events" found for row
+DETAIL:  Partition key of the failing row contains (occurred_at) = (2026-01-01 00:00:00+00).
+```
+
+A dry run does not insert, so that range check never runs.
+
+## What satus 0.3.14 does
+
+Introspection keeps `relkind` `r` and `p` and drops partition children (`relispartition`). Foreign keys declared on a child are re-attributed to `pg_partition_root()`. The planner therefore seeds the parent. The query is in [`introspect.ts` at tag v0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/introspect.ts). The shipped binary contains no `relrowsecurity` string and no `--route-through-parent` option.
+
+```
+$ satus generate --dsn "$DATABASE_URL" --schema part2 --dry-run --rows 5 --profile saas
+
+satus generate
+  schema:   part2
+  profile:  saas
+  provider: openai
+  model:    gpt-6-luna
+  rows:     5 per table
+  tables:   events
+
+  events                            5 rows  ~$0.0006
+
+  estimated cost: $0.0006
+
+  simulating + validating...
+  events . (dry-run)
+
+  ✓ no validation findings across 1 tables
+```
+
+The exit code is 0. The plan names `events` and omits `events_2026_05` and `events_2026_06`. Nothing in the output mentions RLS, FORCE, or a missing child policy.
+
+```
+$ satus generate --dsn "$DATABASE_URL" --schema part2 --dry-run --rows 5 --route-through-parent
+error: unknown option '--route-through-parent'
+```
+
+The exit code is 1. `satus generate --help` lists `--profile`, `--rows`, `--max-cost`, `--batch-size`, `--dsn`, `--schema`, `--provider`, `--model`, `--truncate`, `--force`, `--dry-run`, `--verbose`, and `--json`.
+
+The local pagila fixture on this machine has one partitioned parent, `payment`, and no RLS on it. The 2026-06-01 corpus audit recorded the same shape: one partitioned parent across five schemas, and zero parents with RLS ([`corpus/audit-2026-06-01.json`](https://satus.sh/corpus/audit-2026-06-01.json)).
+
+## What a seed job still has to handle
+
+satus 0.3.14 inserts into the parent, so Postgres routes each row and a parent policy can apply when the connecting role is subject to RLS. The partition range is a separate constraint. Simulated dates start at 2026-01-01 and walk backward one day per row, so a schema whose partitions cover May and June 2026 will reject those timestamps on a real insert. The dry run still exits 0.
+
+Child tables remain independently securable. Enable RLS on every partition, and FORCE it when the parent forces it. An event trigger on `CREATE TABLE` can apply the same flags to the next partition ([Event Triggers](https://www.postgresql.org/docs/current/event-triggers.html)). Revoking direct privileges on children is a privilege fix, separate from RLS.
+
+The published v0.x limits still apply: multi-column `UNIQUE` constraints are not enforced during generation, cross-column arithmetic is not reconciled, and there is no `--seed`, so output is not deterministic.
 
 ## References
 
 - PostgreSQL documentation, [Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html).
 - PostgreSQL documentation, [CREATE POLICY](https://www.postgresql.org/docs/current/sql-createpolicy.html).
 - PostgreSQL documentation, [Table Partitioning](https://www.postgresql.org/docs/current/ddl-partitioning.html).
-- PostgreSQL documentation, [ALTER TABLE](https://www.postgresql.org/docs/current/sql-altertable.html) (ENABLE / FORCE ROW LEVEL SECURITY).
-- PostgreSQL documentation, [Event Triggers](https://www.postgresql.org/docs/current/event-triggers.html).
-- Earlier in this log: [Cyclic foreign keys in the wild](/blog/cyclic-fks-in-the-wild).
-- The corpus underlying this post's structural counts: [`corpus/audit-2026-06-01.json`](https://satus.sh/corpus/audit-2026-06-01.json) (5 schemas, 151 tables, Postgres 17).
-- See also: [satus profiles](/profiles), [quickstart](/quickstart).
+- PostgreSQL documentation, [ALTER TABLE](https://www.postgresql.org/docs/current/sql-altertable.html).
+- Earlier in this log: [Cyclic foreign keys in the wild](/blog/cyclic-fks-in-the-wild), [Seeding into a multi-tenant schema](/blog/seeding-into-a-multi-tenant-schema).
+- Dry-run gate: [A $0 dry-run that catches FK and constraint bugs before the LLM call](/blog/dry-run-validation).
+- Corpus: [`corpus/audit-2026-06-01.json`](https://satus.sh/corpus/audit-2026-06-01.json).
 
-—the satus.sh team
+Source-visible and commercially licensed. Not open source. See `LICENSE`.

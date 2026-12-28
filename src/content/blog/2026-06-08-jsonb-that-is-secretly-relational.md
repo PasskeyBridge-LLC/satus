@@ -1,138 +1,206 @@
 ---
 slug: jsonb-that-is-secretly-relational
 title: References stored inside JSONB columns
-description: Half the JSONB columns we see are key/value bags. The other half are arrays of IDs pointing at real rows, with no constraint. How to tell them apart.
+description: A jsonb column can hold IDs that no foreign key checks. satus 0.3.14 plans jsonb as encoded JSON text and has no jsonb_array_of_ids key.
 date: 2026-06-08
 author: satus.sh
 tags: [postgres, jsonb, modeling, seeding]
 draft: false
 ---
 
-A `JSONB` column declares almost nothing about its contents. The catalog tells you the column is `jsonb`, that it is `NOT NULL`, maybe that it defaults to `'{}'` or `'[]'`. After that the schema is silent, and the application owns the meaning. That silence is what makes JSONB useful—and also what makes seeding it correctly the single most error-prone part of generating realistic data for a schema you did not write.
+A `jsonb` column tells the catalog its type, its nullability, and maybe a default of `'{}'` or `'[]'`. The catalog does not say whether the value is a bag of attributes or a list of IDs that name rows in another table. Seed data that ignores that difference still inserts, because Postgres accepts any parseable JSON.
 
-In practice there are two populations of JSONB columns in real Postgres schemas, and they want very different things from a seed generator.
+Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5)`), `psql` 16.16, Node v24.21.0, and `@passkeybridge/satus@0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set. `DATABASE_URL` is `postgres://postgres:postgres@127.0.0.1:5432/wave1`.
 
-1. **Key/value bags.** Free-form attribute storage. `subscribers.attribs`, a user-profile `props`, a per-event `metadata` blob. The keys are loosely conventional, the values are scalars or short arrays, and nothing inside the JSON refers to another row.
-2. **Secretly relational columns.** The JSON contains IDs (or URIs, or composite keys) that point at rows in other tables, with no foreign key constraint to enforce the link. The column is a denormalized relation, written into JSONB because the team wanted set semantics, schemaless evolution, or just a faster path through their ORM.
+## Two shapes that share one catalog type
 
-The first population is easy to fake. The second one is where seed runs silently produce data that looks plausible, passes every constraint Postgres knows about, and then breaks the application the moment a feature joins against it.
+The 2026-06-01 corpus audit did not break JSONB columns out as their own metric. A grep of the pinned schemas still finds both shapes:
 
-## What the corpus shows
+| Schema | Table | Column | Shape | Names another row? |
+| --- | --- | --- | --- | --- |
+| listmonk v3.0.0 | `subscribers` | `attribs` | free-form object, default `'{}'` | no |
+| penpot 2.4.3 | `comment_thread` | `participants` | set of profile IDs | yes, with no foreign key |
+| lemmy 0.19.5 | `activity` | `data` | ActivityPub envelope | yes, as URIs |
 
-We publish a structural audit of five open-source Postgres schemas at [`corpus/audit-2026-06-01.json`](https://satus.sh/corpus/audit-2026-06-01.json). The audit summary does not break out JSONB counts, but the underlying schemas are pinned to specific tags and a direct grep against them is reproducible. Across listmonk v3.0.0, lemmy 0.19.5, powerdns auth-4.9.3, penpot 2.4.3, and pagila (master), three of the five schemas declare JSONB columns; two (powerdns, pagila) declare none. Of the JSONB columns that do exist, the split between bag and relation is roughly even, and the relational ones are not annotated as such in any way the catalog can see.
+penpot declares `participants jsonb NOT NULL` next to real foreign keys `file_id` and `owner_id` ([`0031-add-conversation-related-tables.sql`](https://github.com/penpot/penpot/blob/2.4.3/backend/src/app/migrations/sql/0031-add-conversation-related-tables.sql)). The write site stores a set of `profile.id` values. listmonk declares `subscribers.attribs` as `JSONB NOT NULL DEFAULT '{}'` ([`schema.sql`](https://github.com/knadh/listmonk/blob/v3.0.0/schema.sql)). Same catalog type, different contract.
 
-Three concrete cases worth naming, all verifiable in the upstream sources:
-
-```text
-schema     table             column         shape                       relational?
-─────────  ────────────────  ─────────────  ──────────────────────────  ────────────
-listmonk   subscribers       attribs        free-form attribute bag      no
-penpot     comment_thread    participants   set of profile IDs           yes (no FK)
-lemmy      activity          data           ActivityPub envelope         yes (URI refs)
-```
-
-The penpot example is the cleanest. The `comment_thread` table in penpot's migration [`0031-add-conversation-related-tables.sql`](https://github.com/penpot/penpot/blob/2.4.3/backend/src/app/migrations/sql/0031-add-conversation-related-tables.sql) declares two explicit foreign keys (`file_id`, `owner_id`) and then this:
+## Worked schema
 
 ```sql
-CREATE TABLE comment_thread (
-  id           uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
-  file_id      uuid NOT NULL REFERENCES file(id) ON DELETE CASCADE,
-  owner_id     uuid NOT NULL REFERENCES profile(id) ON DELETE CASCADE,
-  page_id      uuid NOT NULL,
-  participants jsonb NOT NULL,
-  -- ...
+create schema js;
+
+create table js.profile (
+  id uuid primary key,
+  handle text not null unique
+);
+
+create table js.comment_thread (
+  id uuid primary key,
+  owner_id uuid not null references js.profile(id),
+  participants jsonb not null
+);
+
+create table js.subscribers (
+  id integer generated always as identity primary key,
+  attribs jsonb not null default '{}'::jsonb
 );
 ```
 
-`participants` has no constraint. The catalog will tell a seed tool "this is a JSONB column, default permissive object, do whatever you want." But the application code writes it as a JSON set of `profile.id` UUIDs—the relevant line in `comments.clj` is literally `:participants (db/tjson #{profile-id})`. Every UUID inside that array is supposed to exist as a row in `profile`. There is no database-level guarantee that it does, and no `ON DELETE CASCADE` to clean it up when a profile is deleted. The relation lives in the application's head.
+`profile.id` and `comment_thread.id` have no default, so the generator has to fill them. `owner_id` is a foreign key, so satus injects it from inserted parent rows. `attribs` has a default, so satus leaves it to Postgres. `participants` has no default, so the generator has to fill it.
 
-The lemmy example is a degree harder. The `activity` table stores an ActivityPub payload as `data jsonb NOT NULL`. ActivityPub envelopes contain fields like `actor`, `object`, `to`, and `cc` whose values are URIs ([ActivityPub §4.5](https://www.w3.org/TR/activitypub/#object-without-create)). On a federated instance many of those URIs resolve to rows on the same Postgres cluster—local users, local communities, local posts. From Postgres's point of view it is a string inside JSON. From the application's point of view it is a foreign key spelled in URL form.
+Postgres accepts both an object and an array in `participants`. It also accepts a dangling UUID, because there is no foreign key:
 
-The listmonk case is the negative control. `subscribers.attribs` ([schema.sql](https://github.com/knadh/listmonk/blob/v3.0.0/schema.sql)) is a true bag—declared `JSONB NOT NULL DEFAULT '{}'`, used for whatever per-subscriber attributes the operator wants to track, never queried for cross-table integrity. The same column declaration syntax, the same catalog metadata, completely different semantics.
-
-## Why a generator cannot ignore the distinction
-
-A seed run that treats every JSONB column as an opaque object produces three failure modes against secretly-relational columns. They are progressively worse.
-
-**Failure 1: the JSON parses but the IDs are nonsense.** The generator emits `{"foo": "bar", "n": 42}` for `comment_thread.participants`. The insert succeeds—JSONB takes anything. Nothing inside resembles a UUID, nothing inside resembles a profile, and the first time the application page loads the thread it crashes on a missing key or a type error in the consuming code.
-
-**Failure 2: the JSON parses and looks shaped right, but the IDs are unrelated to anything.** The generator notices the column name `participants`, decides this looks like a list, emits `["uuid-1", "uuid-2"]` with freshly minted UUIDs. The application's "who is on this thread" query joins against `profile` and returns zero rows. The failure mode is silent: no exception, no row count drop, just a feature that quietly shows no participants forever after.
-
-**Failure 3: the JSON looks right and the IDs do exist, but they were chosen without regard to the surrounding rows.** The generator (somehow) picks real `profile.id` values, but at random. The `comment_thread.owner_id` says profile A wrote the thread; `participants` contains profiles X, Y, Z with no relationship to A. The data is consistent at the constraint layer and inconsistent at every higher layer—moderation queries, permission checks, anything that assumes the owner is also a participant. This is the worst case because it looks fine in a quick spot-check and breaks specific feature tests at apparently random places.
-
-The constraint engine cannot catch any of these because there are no constraints. JSON Schema validation in the application can—and frequently does—catch the first one, but it cannot catch the second or third.
-
-## How satus handles JSONB today
-
-We owe this section honesty. As of v0.2.0, satus treats every JSONB column as a permissive object and asks the LLM-backed generator for a plausibly-shaped JSON value. The relevant line is in [`packages/cli/src/generate/schema.ts`](https://github.com/PasskeyBridge-LLC/satus/blob/main/packages/cli/src/generate/schema.ts), case `'json' | 'jsonb'` → `{ type: 'object' as const }`. There is no detection for "this JSONB column is secretly an array of foreign keys."
-
-That means satus, today, produces Failure 1 or Failure 2 on penpot's `participants` column—depending on how well the column name primes the generator. It will not produce Failure 3, because it does not know to pick from `profile.id`, so the IDs it invents will not exist. The visible symptom is that the seeded database loads, the threads exist, the thread participant counts are wrong, and nothing crashes until the application actually consults the field.
-
-This is not where we want to land. The roadmap entry that prompted this post is "JSONB shape inference," and the design we are heading toward has three layers.
-
-1. **Catalog-only signals.** Column name (`participant_ids`, `member_ids`, `tags`), default value (`'[]'` strongly implies an array), and `NOT NULL` + array default together suggest "set of something."
-2. **Sample-driven signals.** When the target database already contains rows (the common case for staging refreshes—distinct from a from-empty seed), satus can read up to N existing values and infer the JSON shape: array vs. object, scalar element type, UUID-likeness of element values, overlap of element values with the PK columns of other tables in the schema.
-3. **Profile overrides.** Customers who know their own schema can declare, in `satus.config.json`, that `comment_thread.participants` is "JSONB array of profile.id" and have satus generate accordingly. This is the escape hatch for cases where the catalog and the sample both fail to reveal the relation.
-
-Layer 1 is cheap and ships first. Layer 2 is the one that actually solves the penpot case, because it catches "this column is full of UUIDs that also appear in `profile.id`" without anyone having to write a config entry. Layer 3 is where this lands long-term, because every team eventually has at least one JSONB column whose meaning lives in a Confluence page nobody updated in two years.
-
-A planned warning, modeled on the [CITEXT one we already emit](/blog/the-citext-trap), will look approximately like this:
-
-```text
-satus: column `public.comment_thread.participants` is JSONB. The
-       column has no FK constraint, but 100% of sampled values are
-       arrays of UUIDs and ≥95% of those UUIDs exist in `public.profile.id`.
-       Generation will draw participant UUIDs from existing `profile`
-       rows. To disable, set `jsonb.infer = false` in satus.config.json.
+```sql
+insert into js.profile (id, handle)
+values ('00000000-0000-4000-8000-000000000001', 'ada');
+insert into js.comment_thread (id, owner_id, participants)
+values ('00000000-0000-4000-8000-000000000002',
+        '00000000-0000-4000-8000-000000000001',
+        '{"foo":"bar"}');
+insert into js.comment_thread (id, owner_id, participants)
+values ('00000000-0000-4000-8000-000000000003',
+        '00000000-0000-4000-8000-000000000001',
+        '["11111111-1111-4111-8111-111111111111"]');
+select id, participants from js.comment_thread order by id;
 ```
 
-The warning is the point. JSONB columns are a place where the schema gives the seed tool too little information to be correct silently; the only honest behavior is to surface the inference, name the source table it picked, and let the operator override it.
+```
+                  id                  |               participants
+--------------------------------------+------------------------------------------
+ 00000000-0000-4000-8000-000000000002 | {"foo": "bar"}
+ 00000000-0000-4000-8000-000000000003 | ["11111111-1111-4111-8111-111111111111"]
+(2 rows)
+```
 
-## What to do today, on a real schema
+The second row names a profile that does not exist. The insert still succeeded.
 
-If you are seeding a database that has JSONB columns you suspect are relational, three steps that work right now without waiting for satus to grow the detection:
+A string that is not JSON fails:
 
-1. **Find them.** A one-line query is enough to enumerate every JSONB column in the schema:
-   ```sql
-   SELECT table_schema, table_name, column_name, column_default
-   FROM information_schema.columns
-   WHERE udt_name IN ('json', 'jsonb')
-     AND table_schema NOT IN ('pg_catalog', 'information_schema')
-   ORDER BY table_schema, table_name;
-   ```
-2. **Sample them.** For each column, `SELECT data FROM <table> WHERE data IS NOT NULL LIMIT 20` is sufficient to see whether the contents are objects with stable keys (bag) or arrays/objects of UUIDs and integers (probably relational). Five minutes per column.
-3. **Declare them in `satus.config.json`.** Until the inference layer ships, the supported escape hatch is a per-column generator override. The shape we are stabilizing is:
-   ```jsonc
-   {
-     "tables": {
-       "comment_thread": {
-         "columns": {
-           "participants": {
-             "kind": "jsonb_array_of_ids",
-             "references": "profile.id",
-             "min": 1,
-             "max": 5
-           }
-         }
-       }
-     }
-   }
-   ```
+```sql
+insert into js.comment_thread (id, owner_id, participants)
+values ('00000000-0000-4000-8000-000000000099',
+        '00000000-0000-4000-8000-000000000001',
+        'participants_1');
+```
 
-The override is the same one Layer 3 of the roadmap will accept, so config you write today carries forward.
+```
+ERROR:  invalid input syntax for type json
+DETAIL:  Token "participants_1" is invalid.
+```
 
-## The broader claim
+## What satus 0.3.14 plans for jsonb
 
-A JSONB column is a foreign key whenever the application treats it as one, regardless of what the constraint catalog says. Seed tools that ignore this produce datasets that look statistically reasonable and fail the moment they meet a feature that joins through the JSON. The fix is not "always sample" or "never sample"; it is to treat JSONB shape inference as a first-class step of introspection, surface it as an explicit warning the way we surface CITEXT and unique-constraint folding, and give the operator a config-level override for the cases where the inference is wrong.
+[`schema.ts` at tag v0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/schema.ts) maps `json` and `jsonb` to a JSON string whose description is `A JSON value encoded as a string, for example {"ok":true}.` OpenAI and xAI reject an open object under `strict: true`, which is why the mapping is a string. The 280-character cap used for ordinary strings is not applied to these columns.
 
-That is the work between v0.2.0 and the next minor release. Until it ships, the honest workaround is the three-step process above. The pattern is real, it is common in private schemas more than in OSS ones, and naming it is the prerequisite for fixing it.
+The dry-run simulator fills a string column named `participants` with `participants_1`, `participants_2`, and so on ([`simulate.ts` at tag v0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/simulate.ts)). The validator then runs `JSON.parse` on that string ([`validate.ts` at tag v0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/validate.ts)).
+
+```
+$ satus generate --dsn "$DATABASE_URL" --schema js --dry-run --rows 5 --profile saas
+
+satus generate
+  schema:   js
+  profile:  saas
+  provider: openai
+  model:    gpt-6-luna
+  rows:     5 per table
+  tables:   profile -> subscribers -> comment_thread
+
+  profile                           5 rows  ~$0.0003
+  subscribers                       5 rows  ~$0.0003
+  comment_thread                    5 rows  ~$0.0004
+
+  estimated cost: $0.0010
+
+  simulating + validating...
+  profile . (dry-run)
+  subscribers  (dry-run)
+  comment_thread . (dry-run)
+
+  findings: 5 error / 0 warn
+  error comment_thread.participants          json_invalid       x5  rows[0,1,2+]
+         Column "participants" is jsonb but string value is not valid JSON
+```
+
+The exit code is 2. `subscribers.attribs` produced no finding because the default kept it out of the generated row. `--json` writes the same five `json_invalid` findings and `"status":"dry_run_invalid"`.
+
+The earlier 0.3.13 mapping asked for an object and the simulator emitted `{}`. That run is recorded in [What satus 0.3.13 fills in for bool, uuid, date, and jsonb](/blog/what-satus-0-3-13-fills-in-for-bool-uuid-date-and-jsonb). 0.3.14 changed the mapping.
+
+## Defaults skip the generator
+
+A second schema gave both JSONB columns a default:
+
+```sql
+create table js2.comment_thread (
+  id uuid primary key,
+  owner_id uuid not null references js2.profile(id),
+  participants jsonb not null default '[]'::jsonb
+);
+create table js2.subscribers (
+  id integer generated always as identity primary key,
+  attribs jsonb not null default '{}'::jsonb
+);
+```
+
+```
+$ satus generate --dsn "$DATABASE_URL" --schema js2 --dry-run --rows 5 --profile saas
+
+satus generate
+  schema:   js2
+  profile:  saas
+  provider: openai
+  model:    gpt-6-luna
+  rows:     5 per table
+  tables:   profile -> subscribers -> comment_thread
+
+  profile                           5 rows  ~$0.0003
+  subscribers                       5 rows  ~$0.0003
+  comment_thread                    5 rows  ~$0.0004
+
+  estimated cost: $0.0010
+
+  simulating + validating...
+  profile . (dry-run)
+  subscribers  (dry-run)
+  comment_thread . (dry-run)
+
+  ✓ no validation findings across 3 tables
+```
+
+The exit code is 0. On a real insert, Postgres would store `'[]'` in `participants` and `'{}'` in `attribs`. Those defaults are valid JSON. They are empty collections. An application that expects participant IDs still sees an empty thread.
+
+## Config keys 0.3.14 actually reads
+
+[`satus.config.json` in 0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/config.ts) accepts `databaseUrl`, `schema`, `profile`, `provider`, `model`, `exclude`, and `telemetry`. A file that also contains a `tables` object with `kind: jsonb_array_of_ids` was loaded for this dry run. Zod strips unknown keys. The dry run printed the same five `json_invalid` findings and exited 2. The shipped binary contains no `jsonb_array_of_ids` string.
+
+| Claim | 0.3.14 result |
+| --- | --- |
+| `jsonb` planned as encoded JSON text | yes, `schema.ts` |
+| Dry run of `participants jsonb not null` with no default | exit 2, `json_invalid` |
+| Dry run when `participants` defaults to `'[]'` | exit 0 |
+| Per-column override `jsonb_array_of_ids` | ignored; dry run unchanged |
+| Foreign key inside JSON | none; Postgres accepted a dangling UUID |
+
+## Finding the columns on a live schema
+
+```sql
+select table_schema, table_name, column_name, column_default
+from information_schema.columns
+where udt_name in ('json', 'jsonb')
+  and table_schema not in ('pg_catalog', 'information_schema')
+order by table_schema, table_name, column_name;
+```
+
+Then sample values. An object with stable keys is usually a bag. An array of UUIDs or integers that also appear in a primary-key column is a relation the catalog cannot see. The array version of the same modeling choice is [Postgres arrays and junction tables for related rows](/blog/arrays-vs-junction-tables).
+
+The published v0.x limits still apply: multi-column `UNIQUE` constraints are not enforced during generation, cross-column arithmetic is not reconciled, and there is no `--seed`, so output is not deterministic.
 
 ## References
 
-- penpot, `comment_thread.participants` declaration—[`backend/src/app/migrations/sql/0031-add-conversation-related-tables.sql`](https://github.com/penpot/penpot/blob/2.4.3/backend/src/app/migrations/sql/0031-add-conversation-related-tables.sql)
-- penpot, write-site for `participants`—[`backend/src/app/rpc/commands/comments.clj`](https://github.com/penpot/penpot/blob/2.4.3/backend/src/app/rpc/commands/comments.clj)
-- lemmy, `activity.data` declaration—[`migrations/2020-03-26-192410_add_activitypub_tables/up.sql`](https://github.com/LemmyNet/lemmy/blob/0.19.5/migrations/2020-03-26-192410_add_activitypub_tables/up.sql)
-- ActivityPub object semantics—[W3C ActivityPub §4](https://www.w3.org/TR/activitypub/#objects)
-- listmonk, `subscribers.attribs` declaration—[`schema.sql`](https://github.com/knadh/listmonk/blob/v3.0.0/schema.sql)
-- satus structural audit corpus—[`corpus/audit-2026-06-01.json`](https://satus.sh/corpus/audit-2026-06-01.json)
-- satus JSONB handling, today—[`packages/cli/src/generate/schema.ts`](https://github.com/PasskeyBridge-LLC/satus/blob/main/packages/cli/src/generate/schema.ts)
+- penpot `comment_thread.participants`: [`0031-add-conversation-related-tables.sql`](https://github.com/penpot/penpot/blob/2.4.3/backend/src/app/migrations/sql/0031-add-conversation-related-tables.sql)
+- listmonk `subscribers.attribs`: [`schema.sql`](https://github.com/knadh/listmonk/blob/v3.0.0/schema.sql)
+- lemmy `activity.data`: [`up.sql`](https://github.com/LemmyNet/lemmy/blob/0.19.5/migrations/2020-03-26-192410_add_activitypub_tables/up.sql)
+- ActivityPub: [W3C ActivityPub](https://www.w3.org/TR/activitypub/)
+- Dry-run gate: [A $0 dry-run that catches FK and constraint bugs before the LLM call](/blog/dry-run-validation)
+- Corpus: [`corpus/audit-2026-06-01.json`](https://satus.sh/corpus/audit-2026-06-01.json)
+
+Source-visible and commercially licensed. Not open source. See `LICENSE`.
