@@ -20,6 +20,8 @@ $ satus --version
 0.3.14
 ```
 
+## Fixture row before the dry run
+
 ```sql
 CREATE TABLE items (id integer primary key, name text);
 INSERT INTO items VALUES (1,'keep');
@@ -49,6 +51,8 @@ satus generate
 ```
 
 The process exited 0. The dry-run output did not print `truncating target tables...`.
+
+## Row still present after the dry run
 
 ```sql
 SELECT * FROM items;

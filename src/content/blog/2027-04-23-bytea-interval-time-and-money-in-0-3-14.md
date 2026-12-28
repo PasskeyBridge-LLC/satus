@@ -9,11 +9,11 @@ tags: [postgres, types, cli, seeding]
 draft: false
 ---
 
-`@passkeybridge/satus@0.3.14` maps `bytea`, `interval`, `time`, and `money` onto values Postgres accepts. A dry run of `ledger` finished with no findings and returned 0. Simulated rows are omitted from that output. [`simulate.ts` at commit 8bba6b2](https://github.com/PasskeyBridge-LLC/satus/blob/8bba6b2e7b9f53386cecec833261b186b0a54e98/packages/cli/src/generate/simulate.ts) specifies the index-0 values: `\x01`, `1 second`, `00:00:00`, and `0.5`. Postgres stores those as `\x01`, `00:00:01`, `00:00:00`, and `$0.50`.
+`@passkeybridge/satus@0.3.14` maps `bytea`, `interval`, `time`, and `money` onto values Postgres accepts. A dry run of `ledger` finished with no findings and returned 0. Simulated rows are omitted from that output. [`simulate.ts` at tag v0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/simulate.ts) specifies the index-0 values: `\x01`, `1 second`, `00:00:00`, and `0.5`. Postgres stores those as `\x01`, `00:00:01`, `00:00:00`, and `$0.50`.
 
-The [0.3.14 changelog](https://github.com/PasskeyBridge-LLC/satus/blob/8bba6b2e7b9f53386cecec833261b186b0a54e98/CHANGELOG.md) records that 0.3.13 planned these columns as unconstrained strings. `money` is a JSON number so the writer can pass a numeric parameter and avoid `lc_monetary` text input.
+The [0.3.14 changelog](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/CHANGELOG.md) records that 0.3.13 planned these columns as unconstrained strings. `money` is a JSON number so the writer can pass a numeric parameter and avoid `lc_monetary` text input.
 
-Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`), `psql` (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1), Node v24.21.0, and the `satus` binary built from this repository at commit `8bba6b2`, which printed `0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set. `DATABASE_URL` is `postgresql://postgres:postgres@127.0.0.1:5432/april_dev`.
+Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`), `psql` (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1), Node v24.21.0, and the `satus` binary built from this repository at tag `v0.3.14`, which printed `0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set. `DATABASE_URL` is `postgresql://postgres:postgres@127.0.0.1:5432/april_dev`.
 
 ```
 $ satus --version

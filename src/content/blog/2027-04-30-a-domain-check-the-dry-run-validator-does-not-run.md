@@ -9,11 +9,11 @@ tags: [postgres, domains, cli, seeding]
 draft: false
 ---
 
-`@passkeybridge/satus@0.3.14` dry-runs `scores.points` of domain `positive_int` and reports no findings. Inserting `-1` fails the domain check. [`schema.ts` at commit 8bba6b2](https://github.com/PasskeyBridge-LLC/satus/blob/8bba6b2e7b9f53386cecec833261b186b0a54e98/packages/cli/src/generate/schema.ts) attaches domain CHECK text from `pg_get_constraintdef` to the JSON Schema description for the planner. [`validate.ts`](https://github.com/PasskeyBridge-LLC/satus/blob/8bba6b2e7b9f53386cecec833261b186b0a54e98/packages/cli/src/generate/validate.ts) still does not evaluate CHECK expressions, including domain checks.
+`@passkeybridge/satus@0.3.14` dry-runs `scores.points` of domain `positive_int` and reports no findings. Inserting `-1` fails the domain check. [`schema.ts` at tag v0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/schema.ts) attaches domain CHECK text from `pg_get_constraintdef` to the JSON Schema description for the planner. [`validate.ts`](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/validate.ts) still does not evaluate CHECK expressions, including domain checks.
 
 `information_schema.columns` reports `points` as `integer` / `int4` with `domain_name` `positive_int`. The dry-run simulator fills an `int4` with positive integers starting at 1, so this particular plan never offers `-1`. The domain check is still a separate SQL assertion.
 
-Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`), `psql` (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1), Node v24.21.0, and the `satus` binary built from this repository at commit `8bba6b2`, which printed `0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set. `DATABASE_URL` is `postgresql://postgres:postgres@127.0.0.1:5432/april_dev`.
+Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`), `psql` (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1), Node v24.21.0, and the `satus` binary built from this repository at tag `v0.3.14`, which printed `0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set. `DATABASE_URL` is `postgresql://postgres:postgres@127.0.0.1:5432/april_dev`.
 
 ```
 $ satus --version

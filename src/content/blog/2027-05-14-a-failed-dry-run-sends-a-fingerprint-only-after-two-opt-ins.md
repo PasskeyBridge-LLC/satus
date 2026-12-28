@@ -20,6 +20,14 @@ $ satus --version
 0.3.14
 ```
 
+| Setup | Sink posts |
+| --- | --- |
+| Default: no config, `SATUS_TELEMETRY` unset | 0 |
+| `SATUS_TELEMETRY=1`, `share_failure_fingerprints` off | 0 |
+| Config `enabled` and `share_failure_fingerprints` both true | 1 |
+| Same config, `DO_NOT_TRACK=1` | 0 |
+| Same config, `SATUS_TELEMETRY=0` | 0 |
+
 ## Default: no post
 
 No `satus.config.json`. `SATUS_TELEMETRY` unset. The dry run exited 2. The sink received 0 requests.

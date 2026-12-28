@@ -4,7 +4,7 @@ Written 2026-12-28. Replace this file next session.
 
 ## State
 
-npm `latest` is 0.3.14 from `8bba6b2` / tag `v0.3.14`. Site `SATUS_VERSION` is 0.3.14 after #166. PR #167 on `cursor/blog-2027-feb-apr-44d8` stages Friday posts from 2027-02-05 through 2027-06-25, 09:00 ET. February and March drafts from #109 and #110 were replaced. Transcripts use PostgreSQL 18.7 and `satus` 0.3.14. Local gates all exited 0, including leak check. New slugs 404 on the dev server.
+npm `latest` is 0.3.14 from `8bba6b2` / tag `v0.3.14`. Site `SATUS_VERSION` is 0.3.14 after #166. PR #167 on `cursor/blog-2027-feb-apr-44d8` stages Friday posts from 2027-02-05 through 2027-06-25, 09:00 ET. QC on `7b9083fa` removed two draft blog links, one contrast line, content-plan meta, and SHA source links. Local gates exited 0 after those edits.
 
 ## Next
 

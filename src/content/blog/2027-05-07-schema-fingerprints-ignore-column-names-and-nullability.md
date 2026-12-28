@@ -11,7 +11,7 @@ draft: false
 
 `fingerprint.ts` in `@passkeybridge/satus@0.3.14` hashes a normalized schema: column `udt_name` values, primary-key arity, single-column unique counts, and foreign-key edges by table index. Table names and column names are dropped. Nullability is dropped. Two schemas that differ only by those dropped fields produce the same SHA-256.
 
-The content plan for Q1 2027 asks what an eval set built from schema fingerprints would keep. This run records four local schema states. No telemetry was sent. `share_failure_fingerprints` stayed off.
+This run records four local schema states and the fields an eval fingerprint keeps. No telemetry was sent. `share_failure_fingerprints` stayed off.
 
 Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`), `psql` (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1), Node v24.21.0, and the `satus` binary built from this repository, which printed `0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. The hashes come from importing `introspect`, `normalize`, and `fingerprint` from `packages/cli/src` at the same tree. `DATABASE_URL` is `postgresql://postgres:postgres@127.0.0.1:5432/april_dev`.
 

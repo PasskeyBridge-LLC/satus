@@ -9,11 +9,11 @@ tags: [postgres, enums, cli, seeding]
 draft: false
 ---
 
-`@passkeybridge/satus@0.3.14` plans an enum array as an array of labels when introspection returns those labels. A dry run of `flag[]` finished with no findings and returned 0. Simulated rows are omitted from that output. [`simulate.ts` at commit 8bba6b2](https://github.com/PasskeyBridge-LLC/satus/blob/8bba6b2e7b9f53386cecec833261b186b0a54e98/packages/cli/src/generate/simulate.ts) fills an enum from the label list, and row 0 of a one-element array is the first label. Postgres accepts `{red}`. It rejects `{flags_1}`.
+`@passkeybridge/satus@0.3.14` plans an enum array as an array of labels when introspection returns those labels. A dry run of `flag[]` finished with no findings and returned 0. Simulated rows are omitted from that output. [`simulate.ts` at tag v0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/simulate.ts) fills an enum from the label list, and row 0 of a one-element array is the first label. Postgres accepts `{red}`. It rejects `{flags_1}`.
 
-The [0.3.14 changelog](https://github.com/PasskeyBridge-LLC/satus/blob/8bba6b2e7b9f53386cecec833261b186b0a54e98/CHANGELOG.md) records that 0.3.13 could dry-run an `enum[]` column as strings and then fail a real insert with `invalid input value for enum`. The [20 November enum post](/blog/what-satus-0-3-11-does-with-an-enum-column) recorded 0.3.12 mapping a scalar enum to an unconstrained string. This run is the array case on 0.3.14.
+The [0.3.14 changelog](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/CHANGELOG.md) records that 0.3.13 could dry-run an `enum[]` column as strings and then fail a real insert with `invalid input value for enum`. The [20 November enum post](/blog/what-satus-0-3-11-does-with-an-enum-column) recorded 0.3.12 mapping a scalar enum to an unconstrained string. This run is the array case on 0.3.14.
 
-Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`), `psql` (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1), Node v24.21.0, and the `satus` binary built from this repository at commit `8bba6b2`, which printed `0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set. `DATABASE_URL` is `postgresql://postgres:postgres@127.0.0.1:5432/april_dev`.
+Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`), `psql` (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1), Node v24.21.0, and the `satus` binary built from this repository at tag `v0.3.14`, which printed `0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set. `DATABASE_URL` is `postgresql://postgres:postgres@127.0.0.1:5432/april_dev`.
 
 ```
 $ satus --version
@@ -92,6 +92,6 @@ LINE 1: INSERT INTO banners (flags) VALUES ('{flags_1}');
                                             ^
 ```
 
-`psql` exited 1. The dry-run validator in [`validate.ts`](https://github.com/PasskeyBridge-LLC/satus/blob/8bba6b2e7b9f53386cecec833261b186b0a54e98/packages/cli/src/generate/validate.ts) checks enum label membership when introspection returned labels, including each element of an enum array. A clean dry run is the check that the simulated values stayed inside that list.
+`psql` exited 1. The dry-run validator in [`validate.ts`](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/validate.ts) checks enum label membership when introspection returned labels, including each element of an enum array. A clean dry run is the check that the simulated values stayed inside that list.
 
 References: [PostgreSQL 17 enum documentation](https://www.postgresql.org/docs/17/datatype-enum.html).

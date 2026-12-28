@@ -9,11 +9,11 @@ tags: [postgres, types, cli, seeding]
 draft: false
 ---
 
-`@passkeybridge/satus@0.3.14` maps `inet` to an IPv4 dotted address and `cidr` to a network prefix with host bits clear. A dry run of `hosts` finished with no findings and returned 0. Simulated rows are omitted from that output. [`simulate.ts` at commit 8bba6b2](https://github.com/PasskeyBridge-LLC/satus/blob/8bba6b2e7b9f53386cecec833261b186b0a54e98/packages/cli/src/generate/simulate.ts) emits `192.0.2.1` and `192.0.2.0/24` for row 0. Postgres accepts that pair. It rejects `192.0.2.1/24` as `cidr`.
+`@passkeybridge/satus@0.3.14` maps `inet` to an IPv4 dotted address and `cidr` to a network prefix with host bits clear. A dry run of `hosts` finished with no findings and returned 0. Simulated rows are omitted from that output. [`simulate.ts` at tag v0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/simulate.ts) emits `192.0.2.1` and `192.0.2.0/24` for row 0. Postgres accepts that pair. It rejects `192.0.2.1/24` as `cidr`.
 
-The [0.3.14 changelog](https://github.com/PasskeyBridge-LLC/satus/blob/8bba6b2e7b9f53386cecec833261b186b0a54e98/CHANGELOG.md) records that 0.3.13 planned these columns as unconstrained strings.
+The [0.3.14 changelog](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/CHANGELOG.md) records that 0.3.13 planned these columns as unconstrained strings.
 
-Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`), `psql` (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1), Node v24.21.0, and the `satus` binary built from this repository at commit `8bba6b2`, which printed `0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set. `DATABASE_URL` is `postgresql://postgres:postgres@127.0.0.1:5432/april_dev`.
+Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`), `psql` (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1), Node v24.21.0, and the `satus` binary built from this repository at tag `v0.3.14`, which printed `0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set. `DATABASE_URL` is `postgresql://postgres:postgres@127.0.0.1:5432/april_dev`.
 
 ```
 $ satus --version

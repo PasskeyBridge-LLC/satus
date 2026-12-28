@@ -1,7 +1,7 @@
 ---
 slug: four-generate-errors-that-stop-before-any-row-is-written
 title: Four generate errors that stop before any row is written
-description: satus 0.3.14 exits 1 for a missing DSN, --seed, --rows banana, --max-cost banana, and the unknown command snapshot. whoami reports the Free tier.
+description: satus 0.3.14 exits 1 for a missing DSN, --seed, --rows banana, and --max-cost banana. Related checks cover satus snapshot and whoami on Free.
 date: 2027-05-21
 publishAt: 2027-05-21T09:00:00-04:00
 author: satus.sh
@@ -17,6 +17,13 @@ Every transcript below ran on 2026-12-28 with Node v24.21.0 and `satus` 0.3.14. 
 $ satus --version
 0.3.14
 ```
+
+| Generate error | Exit |
+| --- | --- |
+| No database connection | 1 |
+| Unknown flag `--seed` | 1 |
+| `--rows banana` | 1 |
+| `--max-cost banana` | 1 |
 
 ## No database connection
 
@@ -63,6 +70,10 @@ $ satus generate --dry-run --max-cost banana --dsn postgresql://postgres:postgre
 
 Both processes exited 1.
 
+## Related checks
+
+These two commands are outside the four generate errors above.
+
 ## Unknown command snapshot
 
 ```
@@ -87,6 +98,6 @@ No license activated. Running on Free tier.
 
 The process exited 0.
 
-These exits happen before planning. A later post on this calendar records the free-tier row and table caps, which do plan and then trim.
+These generate exits happen before planning. The free-tier row and table caps plan first and then trim.
 
 References: [`generate.ts` at tag v0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/commands/generate.ts).

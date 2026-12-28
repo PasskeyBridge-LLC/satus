@@ -11,7 +11,7 @@ draft: false
 
 `satus generate --dry-run` on `@passkeybridge/satus@0.3.14` plans and validates without writing. After a clean dry run, `items` still held 0 rows. The same schema, without `--dry-run` and without `OPENAI_API_KEY`, exited 1 and still held 0 rows. This post did not make a provider call, so it does not show a committed insert.
 
-Q2 of the content plan asks for durability of the one-transaction design. The live insert path needs a provider key. The two runs below are the checks that can be made with no key: the dry run writes nothing, and a generate that never reaches the model writes nothing.
+The live insert path needs a provider key. The two runs below are the checks that can be made with no key: the dry run writes nothing, and a generate that never reaches the model writes nothing.
 
 Every transcript below ran on 2026-12-28 against PostgreSQL 18.7, Node v24.21.0, and `satus` 0.3.14. `DATABASE_URL` is `postgresql://postgres:postgres@127.0.0.1:5432/april_dev`.
 

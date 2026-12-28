@@ -13,7 +13,7 @@ A range-partitioned table with a default partition accepts a date that no named 
 
 The [31 July partitioned-table notes](/blog/the-schema-i-couldnt-reproduce) and later catalog posts covered partition re-attribution. This run is the default-partition case.
 
-Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`), `psql` (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1), Node v24.21.0, and the `satus` binary built from this repository at commit `8bba6b2`, which printed `0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set. `DATABASE_URL` is `postgresql://postgres:postgres@127.0.0.1:5432/april_dev`.
+Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`), `psql` (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1), Node v24.21.0, and the `satus` binary built from this repository at tag `v0.3.14`, which printed `0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set. `DATABASE_URL` is `postgresql://postgres:postgres@127.0.0.1:5432/april_dev`.
 
 ```
 $ satus --version
@@ -66,6 +66,6 @@ satus generate
   ✓ no validation findings across 1 tables
 ```
 
-The process exited 0. [`simulate.ts`](https://github.com/PasskeyBridge-LLC/satus/blob/8bba6b2e7b9f53386cecec833261b186b0a54e98/packages/cli/src/generate/simulate.ts) fills a `date` column from a 2026-01-01 anchor, stepping back one day per row. Those simulated dates were not inserted here. After a real seed, query `tableoid` if the test cares which partition received each row. A schema with no default partition rejects a date outside every range. Keep that failure as its own fixture.
+The process exited 0. [`simulate.ts`](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/simulate.ts) fills a `date` column from a 2026-01-01 anchor, stepping back one day per row. Those simulated dates were not inserted here. After a real seed, query `tableoid` if the test cares which partition received each row. A schema with no default partition rejects a date outside every range. Keep that failure as its own fixture.
 
 References: [PostgreSQL 17 partitioning](https://www.postgresql.org/docs/17/ddl-partitioning.html).

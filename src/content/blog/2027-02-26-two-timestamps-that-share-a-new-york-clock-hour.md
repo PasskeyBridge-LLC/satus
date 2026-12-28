@@ -11,9 +11,9 @@ draft: false
 
 Two `timestamptz` values can print the same New York clock time and still be different instants. On 2027-11-07 the local clock repeats 01:30. A fixture that stores `2027-11-07 01:30:00-04` and `2027-11-07 01:30:00-05` keeps two distinct stored values. Rendering both in `America/New_York` produces one wall time. A satus 0.3.14 dry run of the same table reports no findings and does not create either of those instants.
 
-The [12 June timezone post](/blog/timezone-bugs-found-by-seed-data) covered seed-data clock bugs. This run is the repeated-hour pair on PostgreSQL 18.7.
+This run tests the repeated-hour pair on PostgreSQL 18.7 and compares stored instants with wall-clock output.
 
-Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`), `psql` (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1), Node v24.21.0, and the `satus` binary built from this repository at commit `8bba6b2`, which printed `0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set. `DATABASE_URL` is `postgresql://postgres:postgres@127.0.0.1:5432/april_dev`.
+Every transcript below ran on 2026-12-28 against PostgreSQL 18.7 (`PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit`), `psql` (PostgreSQL) 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1), Node v24.21.0, and the `satus` binary built from this repository at tag `v0.3.14`, which printed `0.3.14`. `npm view @passkeybridge/satus version` printed `0.3.14`. No provider key was set. `DATABASE_URL` is `postgresql://postgres:postgres@127.0.0.1:5432/april_dev`.
 
 ```
 $ satus --version
@@ -74,7 +74,7 @@ satus generate
   ✓ no validation findings across 1 tables
 ```
 
-The process exited 0. [`simulate.ts`](https://github.com/PasskeyBridge-LLC/satus/blob/8bba6b2e7b9f53386cecec833261b186b0a54e98/packages/cli/src/generate/simulate.ts) fills a `timestamptz` from a fixed UTC anchor, stepping back one day per row index. That path does not emit the repeated-hour pair. Put those two literals in a SQL fixture when the regression is the clock change.
+The process exited 0. [`simulate.ts`](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/generate/simulate.ts) fills a `timestamptz` from a fixed UTC anchor, stepping back one day per row index. That path does not emit the repeated-hour pair. Put those two literals in a SQL fixture when the regression is the clock change.
 
 If the application must keep both appointments, compare the stored instants. If it must display a wall clock, assert that separately.
 

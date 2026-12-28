@@ -20,6 +20,8 @@ $ satus --version
 0.3.14
 ```
 
+## Dry run with --max-cost 0
+
 ```
 $ satus generate --dry-run --rows 3 --max-cost 0
 ```
@@ -45,6 +47,8 @@ satus generate
 ```
 
 The process exited 0.
+
+## Row count after the dry run
 
 ```sql
 SELECT count(*) FROM items;
