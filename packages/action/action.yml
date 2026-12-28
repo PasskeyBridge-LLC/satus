@@ -52,7 +52,7 @@ inputs:
   satus-version:
     description: "npm version of @passkeybridge/satus to install."
     required: false
-    default: "0.3.13"
+    default: "0.3.14"
 
 outputs:
   run-id:

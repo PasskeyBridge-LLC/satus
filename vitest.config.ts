@@ -21,5 +21,11 @@ export default defineConfig({
     include: ["src/**/*.test.ts"],
     /* packages/cli runs its own Vitest against its own config. */
     exclude: ["node_modules/**", "packages/**", ".output/**"],
+    /* PGlite boots a fresh Postgres for several migration tests. On
+     * GitHub-hosted runners those tests have exceeded the default 5s
+     * timeout (site-ci on 2026-12-27 and on this 0.3.14 sync). 15s
+     * keeps a hung boot from sitting until the job timeout. */
+    testTimeout: 15_000,
+    hookTimeout: 15_000,
   },
 });

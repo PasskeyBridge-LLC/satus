@@ -6,7 +6,7 @@ The CLI tarball ships from `packages/cli/` under `@passkeybridge/satus`. The mar
 
 ## [Unreleased]
 
-## [0.3.14]
+## [0.3.14] — 2026-12-28
 
 ### Fixed
 
@@ -18,9 +18,35 @@ The CLI tarball ships from `packages/cli/` under `@passkeybridge/satus`. The mar
 
 - **`inet`, `cidr`, `bytea`, `interval`, `time`, `timetz`, and `money` are planned with values PostgreSQL accepts.** In 0.3.13 those columns were planned as unconstrained strings, so a dry run could exit 0 and a real insert then fail. `inet` uses IPv4 dotted form (for example `192.0.2.1`). `cidr` uses an IPv4 network prefix with host bits clear (for example `192.0.2.0/24`); a value such as `192.0.2.1/24` is rejected. `bytea` uses a hex literal (`\\x00`). `interval` uses a count and a unit (`1 day`, `30 seconds`). `time` and `timetz` use `HH:MM:SS` and `HH:MM:SS+00`. `money` is a JSON number, passed through to `pg` as a numeric parameter so Postgres coerces it without going through `lc_monetary` typinput.
 
-- **Any other unmapped column type still fails the dry run and the real run before any rows are planned.** The error names `table.column` and the `udt_name`, and the process exits 1. Geometric types such as `point` and `line` stay in this set. Enums are still strings (with labels when introspection returns them), domains still resolve to the base type `information_schema.columns` reports, and `json`/`jsonb`/`citext` keep their existing mapping.
+- **Any other unmapped column type still fails the dry run and the real run before any rows are planned.** The error names `table.column` and the `udt_name`, and the process exits 1. Geometric types such as `point` and `line` stay in this set. Enums are still strings (with labels when introspection returns them), domains still resolve to the base type `information_schema.columns` reports, and `citext` keeps its existing mapping. `json` and `jsonb` are described under the later entry for [#158](https://github.com/PasskeyBridge-LLC/satus/pull/158).
 
 - **The dry-run simulator emits an enum label when introspection returned labels, and the validator rejects a value that is not one of those labels.** This applies to a scalar enum and to each element of an enum array. Without that, a dry run on an `enum[]` column could exit 0 and a real insert then fail with `invalid input value for enum ...: "flags_1"`.
+
+- **The dry-run simulator continues the row index across batches.** In 0.3.13 the simulator restarted at 0 for every batch, so a table split across batches repeated the same unique values and failed validation. Each simulated table now continues from the next row index after the previous batch ([#153](https://github.com/PasskeyBridge-LLC/satus/pull/153)).
+
+- **`satus generate` rejects invalid `--rows`, `--batch-size`, and `--max-cost` values.** Those flags were parsed with `Number()` and bad values were not rejected. A non-numeric `--max-cost` became `NaN` and disabled the cost ceiling. `--batch-size 0` could loop forever. `--rows abc` inserted nothing and still exited 0. The command now exits 1 unless `--rows` and `--batch-size` are positive integers and `--max-cost` is a finite number of at least 0 ([#154](https://github.com/PasskeyBridge-LLC/satus/pull/154)).
+
+- **Closing a soft foreign-key cycle updates only rows inserted in the current run.** The backfill previously updated every child row whose deferred column was null, including rows that were already in the database. It now updates only primary keys returned by inserts in the current run ([#155](https://github.com/PasskeyBridge-LLC/satus/pull/155)).
+
+- **Foreign keys that point at another schema are not treated as local tables.** Foreign keys were matched by referenced table name only, so `auth.users` was treated as `public.users` when both existed. Dependency order, parent-value injection, and dry-run validation now require the referenced schema to match the table schema. A same-named table in another schema is no longer treated as a self-reference ([#156](https://github.com/PasskeyBridge-LLC/satus/pull/156)).
+
+- **Composite foreign keys take every column from the same parent row.** Composite foreign keys were split into independent columns, so each column picked its own parent row. Introspection now keeps the constraint name, and generation assigns every column of one constraint from the same parent row. If a column was already filled by an overlapping foreign key, the parent is chosen to match that value when possible. Insert column lists no longer repeat a column that belongs to two foreign keys ([#157](https://github.com/PasskeyBridge-LLC/satus/pull/157)).
+
+- **`json` and `jsonb` columns are planned as strings that hold encoded JSON.** Those columns were described as open objects, which OpenAI and xAI reject under `strict: true`. The usual 280-character string cap is not applied to them ([#158](https://github.com/PasskeyBridge-LLC/satus/pull/158)).
+
+- **`Date` and `bytea` values returned by `pg` are written back unchanged.** `serializeValue` JSON-stringified `Date` and `Buffer` values, which broke foreign keys that point at date, timestamp, or bytea columns. Dates, buffers, and byte arrays now pass through to `pg` unchanged ([#159](https://github.com/PasskeyBridge-LLC/satus/pull/159)).
+
+- **Tables whose columns are all defaulted insert with `DEFAULT VALUES`, and large multi-row inserts stay within Postgres's bind-parameter limit.** Those tables previously produced `INSERT INTO ... () VALUES ()`. Generation skips the model call when there are no model columns. Large multi-row inserts are split so one statement stays within the 65,535 bind-parameter limit ([#160](https://github.com/PasskeyBridge-LLC/satus/pull/160)).
+
+- **Cycle breaking removes only foreign keys that sit inside a cycle.** Cycle breaking could remove a nullable foreign key on a table that was only downstream of a cycle, and the round limit could stop before a breakable cycle was resolved. Candidate edges are now limited to strongly connected components, and the round limit is the number of edges plus one ([#161](https://github.com/PasskeyBridge-LLC/satus/pull/161)).
+
+- **A truncated or empty generated row batch fails the run.** Anthropic can return HTTP 200 with `stop_reason: max_tokens` and an incomplete tool payload. That now fails with guidance to lower `--batch-size`. A missing `rows` array, or an empty one, fails instead of throwing later or looping. Progress counts the rows actually returned, not the requested batch size ([#162](https://github.com/PasskeyBridge-LLC/satus/pull/162)).
+
+- **`--provider` does not inherit `model` from `satus.config.json` when that config names a different provider.** The GitHub Action no longer forces `--profile saas`, so a profile in `satus.config.json` can apply. A failed `jq` parse no longer replaces the generate exit code ([#163](https://github.com/PasskeyBridge-LLC/satus/pull/163)).
+
+- **`satus activate` does not report success from a cached license for a different key.** A cached license is reused only when the stored key matches and the call is not an explicit activation. A stale cache is not used when the license server is unreachable during activation. The license cache file is written with mode `0600` ([#164](https://github.com/PasskeyBridge-LLC/satus/pull/164)).
+
+- **Schema names, enum-array classification, and the 10,000-row guard match the tables they name.** Schema names are sanitized and capped at 64 characters. Dry-run primary keys for text columns are synthesized as strings. Arrays of domains over enums are classified from the base enum type. The row guard counts `ONLY` the named table, so inherited child rows are not double-counted. Trailing slashes on `OPENAI_BASE_URL` are stripped. The telemetry timeout is cleared in `finally` and unref'd ([#165](https://github.com/PasskeyBridge-LLC/satus/pull/165)).
 
 ### Added
 
