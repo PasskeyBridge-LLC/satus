@@ -1,18 +1,19 @@
 # HANDOFF
 
-Written 2026-12-11. Replace this file next session.
+Written 2026-12-28 after `@passkeybridge/satus@0.3.14` was published. Replace this file next session; do not append.
 
 ## State
 
-`main` was `b261e11` when the benchmark fix started. PR #114 fixed certificate verification in the CLI. Branch `codex/pqc-benchmark-postgres-tls` applies verified TLS to both v0.2.0 benchmark entry points. Local Postgres checks covered an untrusted certificate, a trusted certificate with the wrong hostname, and successful connections in both verification modes.
+npm `latest` is 0.3.14, published 10:48 UTC 2026-12-28. `cli-publish.yml` dispatch run 52278627554 on `8bba6b2` succeeded at 10:48:30 UTC. Tag `v0.3.14` points at `8bba6b2e7b9f53386cecec833261b186b0a54e98`. Tag-push run 52279163921 was a green no-op. `_npmUser` is GitHub Actions. Dist shasum `29cad69349bf7536438dab7d8c256756b9ce32e7`. `next` is still 0.3.13.
 
-The 2026-12-07 weekly E2E ledger recorded npm `latest` and `next` at 0.3.13, without #104 or #114. Weekly E2E results were NEW 0 / FIXED 0 / STILL-OPEN 0 / REGRESSED 0.
+The CLI files already said 0.3.14 (#134). This sync moves `src/lib/version.ts` (`SATUS_VERSION`, `SATUS_RELEASED_AT` = 2026-12-28), the Action `satus-version` default, and the Action README to 0.3.14, dates the CHANGELOG `[0.3.14]` heading, and records the 2026-12-27 CLI fixes in #153–#165.
 
 ## Next
 
-1. Joel: Stripe sandbox secret and Stripe CLI on this agent for S1 issuance. Do not send sandbox events to the production webhook.
-2. Joel: whether to publish a CLI release that includes #104 and #114. Only through `cli-publish.yml`.
-3. Optional: leftover site `bun audit` (cross-spawn via eslint, engine.io/ws via react-email and `@cloudflare/vite-plugin`, minimatch/glob). The weekly ledger lists leftover squash branches. Leave them for the owner.
+1. After this PR merges: confirm production serves 0.3.14 on the site chip and `/docs/github-action`.
+2. Joel (D3): `npm dist-tag add @passkeybridge/satus@0.3.14 next`.
+3. Content: 0.3.14 release notes on the blog.
+4. Carried: Stripe sandbox secrets and Stripe CLI for the S1 issuance test (Joel). Do not send sandbox events to the production webhook.
 
 ## Flags
 
@@ -20,4 +21,4 @@ The 2026-12-07 weekly E2E ledger recorded npm `latest` and `next` at 0.3.13, wit
 
 ## Graduated this session
 
-- Benchmark TLS requirements and environment options are recorded in both benchmark entry points. The 2026-12-07 weekly E2E evidence remains in `mem/weekly-e2e/2026-12-07.md`.
+- features/release-and-deploy-traps.md: 0.3.14 release record.

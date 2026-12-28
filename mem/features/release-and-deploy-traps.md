@@ -144,7 +144,11 @@ on PATH, so a default that is not on npm fails their workflow. 0.3.12:
 published 15:26 UTC 2026-10-26, Action moved in #69 at 15:41. 0.3.13:
 CLI merged in #87 and #89 with the published group held at 0.3.12;
 tag `v0.3.13` on `3f647b0` published at 12:40 UTC 2026-11-15 (run
-43714825913); the published group moved afterwards.
+43714825913); the published group moved afterwards. 0.3.14: CLI
+files moved in #134 with the published group held at 0.3.13;
+`cli-publish.yml` dispatch run 52278627554 on `8bba6b2` published
+at 10:48 UTC 2026-12-28; tag `v0.3.14` on the same commit; the
+published group moved afterwards.
 
 The tag is pushed from a machine with GitHub push. From the agent the
 push was refused by the session's permission check (2026-11-14). A local
