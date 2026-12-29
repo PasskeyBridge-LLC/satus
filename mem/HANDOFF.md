@@ -1,16 +1,16 @@
 # HANDOFF
 
-Written 2026-12-28. Replace this file next session.
+Written 2026-12-29 after Wave 1 Tier 1 blog refresh (#168) and Feb–June 2027 Friday post staging (#167). Replace this file next session; do not append.
 
 ## State
 
-npm `latest` is 0.3.14 from `8bba6b2` / tag `v0.3.14`. Site `SATUS_VERSION` is 0.3.14 after #166. PR #167 on `cursor/blog-2027-feb-apr-44d8` stages Friday posts from 2027-02-05 through 2027-06-25, 09:00 ET. QC on `7b9083fa` removed two draft blog links, one contrast line, content-plan meta, and SHA source links. Local gates exited 0 after those edits.
+npm `latest` is 0.3.14 from `8bba6b2` / tag `v0.3.14`. Site chip and Action default are 0.3.14 on `main`. Wave 1 published blog refresh (#168) landed on `main`, and PR #167 stages Friday posts from 2027-02-05 through 2027-06-25, 09:00 ET, verified against `@passkeybridge/satus@0.3.14` and PostgreSQL 18.7.
 
 ## Next
 
-1. Review PR #167. Do not merge until asked.
-2. After #166 is live: confirm production serves 0.3.14 on the site chip.
-3. Joel: `npm dist-tag add @passkeybridge/satus@0.3.14 next`. Stripe sandbox secrets for S1 issuance. Do not send sandbox events to the production webhook.
+1. Joel (D3): `npm dist-tag add @passkeybridge/satus@0.3.14 next`.
+2. Content: 0.3.14 release notes on the blog.
+3. Carried: Stripe sandbox secrets and Stripe CLI for the S1 issuance test (Joel). Do not send sandbox events to the production webhook.
 
 ## Flags
 
@@ -19,4 +19,4 @@ npm `latest` is 0.3.14 from `8bba6b2` / tag `v0.3.14`. Site `SATUS_VERSION` is 0
 ## Graduated this session
 
 - `mem/features/release-and-deploy-traps.md`: 0.3.14 release record.
-- February through June 2027 Friday posts in `src/content/blog/`.
+- Wave 1 published post refresh (#168) and February through June 2027 Friday posts (#167) in `src/content/blog/`.
