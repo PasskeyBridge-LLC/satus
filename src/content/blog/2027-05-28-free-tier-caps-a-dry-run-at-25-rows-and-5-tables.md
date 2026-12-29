@@ -9,7 +9,7 @@ tags: [cli, pricing, seeding]
 draft: false
 ---
 
-On a Free install, `@passkeybridge/satus@0.3.14` caps a run at 25 rows per table and 5 tables. `--rows 100` printed the row-cap line and planned 25. A schema with six tables printed the table-cap line and planned `t1` through `t5`. Both dry runs exited 0. `satus whoami` printed `No license activated. Running on Free tier.`
+On a Free install, `@passkeybridge/satus@0.3.14` limits each run to 25 rows per table across at most 5 tables. `--rows 100` printed the row-cap line and planned 25. A schema with six tables printed the table-cap line and planned `t1` through `t5`. Both dry runs exited 0. `satus whoami` printed `No license activated. Running on Free tier.`
 
 The constants are `FREE_MAX_ROWS = 25` and `FREE_MAX_TABLES = 5` in [`generate.ts` at tag v0.3.14](https://github.com/PasskeyBridge-LLC/satus/blob/v0.3.14/packages/cli/src/commands/generate.ts).
 
